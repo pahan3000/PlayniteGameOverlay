@@ -227,6 +227,34 @@ namespace PlayniteGameOverlay
         // for a metadata catch-up at startup are not in here, so they never trigger an achievements request.
         private readonly ConcurrentDictionary<Guid, bool> addedThisSession = new ConcurrentDictionary<Guid, bool>();
 
+        /// <summary>
+        /// True when the game's stored platform is PC (Windows). Games with no platform yet count as PC, since
+        /// the Local Games Store assigns "PC (Windows)" to scanned games; anything with only a console or other
+        /// non-PC platform (emulated games, recompilations) is excluded.
+        /// </summary>
+        private bool IsPcGame(Guid id)
+        {
+            bool pc = true;
+            RunOnUi(() =>
+            {
+                try
+                {
+                    var game = api.Database.Games.Get(id);
+                    if (game == null) { pc = false; return; }
+                    var ids = game.PlatformIds;
+                    if (ids == null || ids.Count == 0) return;
+                    pc = ids.Select(pid => api.Database.Platforms.Get(pid))
+                        .Any(pl => pl != null &&
+                            (string.Equals(pl.SpecificationId, "pc_windows", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(pl.Name, "PC (Windows)", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(pl.Name, "PC", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(pl.Name, "Windows", StringComparison.OrdinalIgnoreCase)));
+                }
+                catch { }
+            });
+            return pc;
+        }
+
         private void RequestAchievementsFor(IEnumerable<Guid> ids)
         {
             try
@@ -235,7 +263,12 @@ namespace PlayniteGameOverlay
                 if (s == null || !s.LocalStoreDownloadAchievements || RequestAchievements == null || ids == null) return;
                 var list = new List<Guid>();
                 foreach (var id in ids)
-                    if (addedThisSession.ContainsKey(id) && achievementsRequested.TryAdd(id, true)) list.Add(id);
+                {
+                    if (!addedThisSession.ContainsKey(id)) continue;
+                    // Achievements are only downloaded for PC games (not emulated / console / recomp titles).
+                    if (!IsPcGame(id)) continue;
+                    if (achievementsRequested.TryAdd(id, true)) list.Add(id);
+                }
                 if (list.Count == 0) return;
                 try { Breadcrumb.Write("Achievements: requesting refresh for " + list.Count + " Local Games Store game(s)"); } catch { }
                 RequestAchievements(list);

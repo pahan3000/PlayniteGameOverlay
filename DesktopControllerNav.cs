@@ -61,6 +61,26 @@ namespace PlayniteGameOverlay
         {
             EnsureHook();
             _active = true;
+            _lastPadTick = Environment.TickCount;
+        }
+
+        private static int _lastPadTick = Environment.TickCount;
+
+        /// <summary>True when a controller action happened within the last <paramref name="milliseconds"/>.</summary>
+        public static bool UsedWithin(int milliseconds)
+        {
+            return _active && unchecked(Environment.TickCount - _lastPadTick) <= milliseconds;
+        }
+
+        /// <summary>Hands control back to the mouse / keyboard (same effect as real mouse use).</summary>
+        public static void Release()
+        {
+            if (!_active) return;
+            _active = false;
+            _lastX = int.MinValue; _lastY = int.MinValue;
+            try { Breadcrumb.Write("PadInput: mouse released by shake, controller outlines hidden"); } catch { }
+            try { DesktopControllerNav.HideForKeyboardMouse(); } catch { }
+            try { SettingsPadNav.HideForKeyboardMouse(); } catch { }
         }
 
         /// <summary>The extension itself moves the cursor / sends keys for a moment: that must not count as mouse use.</summary>
@@ -120,6 +140,140 @@ namespace PlayniteGameOverlay
                 SettingsPadNav.HideForKeyboardMouse();
             }
             catch { }
+        }
+    }
+
+    /// <summary>
+    /// Optional: while the controller is the active input device in Playnite desktop mode, real mouse input
+    /// (movement, clicks, wheel) is swallowed so a bumped mouse/touchpad cannot steal focus or click things.
+    /// Safety nets: input injected by software always passes, it only applies while Playnite's desktop window is
+    /// in front, only for a short while after the last controller input, never while the overlay is open, and a
+    /// quick mouse shake (or any key press) hands control back to the mouse.
+    /// </summary>
+    internal static class PadMouseBlocker
+    {
+        private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)] private struct BlkPoint { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSLLHOOKSTRUCT { public BlkPoint pt; public uint mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+
+        [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+        [DllImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+        [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)] private static extern IntPtr GetModuleHandle(string lpModuleName);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out BlkPoint p);
+
+        private const int WH_MOUSE_LL = 14;
+        private const int WM_MOUSEMOVE = 0x0200;
+        private const uint LLMHF_INJECTED = 0x01;
+        private const uint LLMHF_LOWER_IL_INJECTED = 0x02;
+
+        private const int IdleGraceMs = 10000;      // mouse works again this long after the last controller input
+        private const int ShakeWindowMs = 600;
+        private const int ShakeDistancePx = 700;    // total hardware movement inside the window that counts as a shake
+
+        private static IntPtr _hook = IntPtr.Zero;
+        private static LowLevelMouseProc _proc;
+        private static System.Windows.Threading.DispatcherTimer _timer;
+        private static Func<bool> _enabled;
+        private static volatile bool _blocking;
+        private static int _shakeStart;
+        private static int _shakeDist;
+
+        /// <summary>Call on the UI thread (the hook needs its message loop).</summary>
+        public static void Start(Func<bool> enabled)
+        {
+            if (_timer != null) return;
+            _enabled = enabled ?? (() => false);
+            _timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(150)
+            };
+            _timer.Tick += (s, e) => Evaluate();
+            _timer.Start();
+        }
+
+        public static void Stop()
+        {
+            try { if (_timer != null) _timer.Stop(); } catch { }
+            _timer = null;
+            _blocking = false;
+            Uninstall();
+        }
+
+        // The decision is made on a timer: the hook callback must stay tiny (Windows drops slow hooks) and
+        // IsPlayniteDesktopForeground() inspects processes, which is far too heavy to run per mouse event.
+        private static void Evaluate()
+        {
+            bool want = false;
+            try
+            {
+                want = _enabled() && PadInput.UsedWithin(IdleGraceMs) &&
+                       DesktopControllerNav.IsPlayniteDesktopForeground();
+            }
+            catch { want = false; }
+
+            if (want) Install(); else Uninstall();
+            _blocking = want && _hook != IntPtr.Zero;
+        }
+
+        private static void Install()
+        {
+            if (_hook != IntPtr.Zero) return;
+            try
+            {
+                _proc = HookCallback;
+                using (var p = Process.GetCurrentProcess())
+                using (var m = p.MainModule)
+                    _hook = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(m.ModuleName), 0);
+                _shakeStart = Environment.TickCount; _shakeDist = 0;
+            }
+            catch { _hook = IntPtr.Zero; }
+        }
+
+        private static void Uninstall()
+        {
+            // Only hooked while actually blocking, so normal mouse use never goes through this process.
+            if (_hook == IntPtr.Zero) return;
+            try { UnhookWindowsHookEx(_hook); } catch { }
+            _hook = IntPtr.Zero;
+            _blocking = false;
+        }
+
+        private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && _blocking)
+                {
+                    var info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+                    // Software-generated input (this extension, remote tools, on-screen keyboards) always passes.
+                    if ((info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) == 0)
+                    {
+                        if ((int)wParam == WM_MOUSEMOVE)
+                        {
+                            BlkPoint cur;
+                            if (GetCursorPos(out cur))
+                            {
+                                int now = Environment.TickCount;
+                                if (unchecked(now - _shakeStart) > ShakeWindowMs) { _shakeStart = now; _shakeDist = 0; }
+                                _shakeDist += Math.Abs(info.pt.X - cur.X) + Math.Abs(info.pt.Y - cur.Y);
+                                if (_shakeDist >= ShakeDistancePx)
+                                {
+                                    // Deliberate shake: give the mouse back and let this event through.
+                                    _blocking = false;
+                                    PadInput.Release();
+                                    return CallNextHookEx(_hook, nCode, wParam, lParam);
+                                }
+                            }
+                        }
+                        return (IntPtr)1; // swallow movement, buttons and wheel
+                    }
+                }
+            }
+            catch { }
+            return CallNextHookEx(_hook, nCode, wParam, lParam);
         }
     }
 
@@ -1410,6 +1564,7 @@ namespace PlayniteGameOverlay
                 bool haveOld = GetCursorPos(out old);
 
                 PadInput.Suppress(1500);
+                CursorAutoHide.IgnoreMovementFor(700); // the warp there and back is ours, not the mouse
                 SetCursorPos((int)p.X, (int)p.Y);
                 mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, UIntPtr.Zero);
@@ -1435,6 +1590,7 @@ namespace PlayniteGameOverlay
                 bool haveOld = GetCursorPos(out old);
 
                 PadInput.Suppress(1500);
+                CursorAutoHide.IgnoreMovementFor(700); // the warp there and back is ours, not the mouse
                 SetCursorPos((int)p.X, (int)p.Y);
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);

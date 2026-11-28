@@ -17,6 +17,14 @@ namespace PlayniteGameOverlay
         {
             bool windows = string.Equals(preset, "Windows 11", StringComparison.OrdinalIgnoreCase);
             bool steamDark = string.Equals(preset, "Steam Dark", StringComparison.OrdinalIgnoreCase);
+            bool follow = string.Equals(preset, "Follow Playnite", StringComparison.OrdinalIgnoreCase);
+            // Follow Playnite keeps the Steam layout; only the colors come from Playnite's active theme.
+            Color followPanel = Color.FromRgb(0x20, 0x23, 0x29), followAccent = Color.FromRgb(0x4A, 0x9E, 0xFF);
+            if (follow)
+            {
+                followPanel = OverlayTheme.PlaynitePanelColor() ?? followPanel;
+                followAccent = OverlayTheme.PlayniteAccentColor() ?? followAccent;
+            }
             target.Resources["Windows11Only"] = windows ? Visibility.Visible : Visibility.Collapsed;
             target.Resources["SteamOnly"] = windows ? Visibility.Collapsed : Visibility.Visible;
             target.Resources["UiEmphasisFontWeight"] = FontWeights.Normal;
@@ -88,8 +96,51 @@ namespace PlayniteGameOverlay
                 Set(target, "UiStatusBg", "#FF1C2633");
             }
 
+            // Follow Playnite: derive every menu surface from the panel/accent colors of the theme
+            // Playnite is currently using (falls back to the Steam Dark look if none can be read).
+            if (follow)
+            {
+                Color fgText = Color.FromRgb(0xEE, 0xEF, 0xF1);
+                Color fgMuted = Mix(fgText, followPanel, 0.3);
+                Color card = Mix(followPanel, Colors.White, 0.04);
+                Color accentText = ContrastText(followAccent);
+                Set(target, "ReShadeBg", Mix(followPanel, Colors.Black, 0.2));
+                Set(target, "ReShadePanelBg", card);
+                Set(target, "ReShadeBorder", Mix(followPanel, Colors.White, 0.14));
+                Set(target, "ReShadeBorderHover", Mix(followPanel, Colors.White, 0.22));
+                Set(target, "ReShadeText", fgText);
+                Set(target, "ReShadeTextMuted", fgMuted);
+                Set(target, "ReShadeAccent", followAccent);
+                Set(target, "ReShadeAccentHover", Mix(followAccent, Colors.White, 0.15));
+                Set(target, "ReShadeAccentPress", Mix(followAccent, Colors.Black, 0.15));
+                Set(target, "ReShadeAccentSoft", Mix(followPanel, followAccent, 0.2));
+                Set(target, "ReShadeControlBg", Mix(followPanel, Colors.White, 0.09));
+                Set(target, "ReShadeControlHover", Mix(followPanel, Colors.White, 0.17));
+                Set(target, "UiCard", card);
+                Set(target, "UiCardHover", Mix(followPanel, Colors.White, 0.15));
+                Set(target, "UiHeaderHover", Mix(followPanel, Colors.White, 0.10));
+                Set(target, "UiExpandedHeader", Mix(followPanel, followAccent, 0.28));
+                Set(target, "ComboBorderHover", Mix(followPanel, Colors.White, 0.28));
+                Set(target, "ComboSelectedBg", Mix(card, followAccent, 0.32));
+                Set(target, "UiBorder", card);
+                Set(target, "UiBorderHover", Mix(followPanel, Colors.White, 0.20));
+                Set(target, "UiDivider", Mix(followPanel, Colors.White, 0.15));
+                Set(target, "UiAccent", followAccent);
+                Set(target, "UiButton", Mix(followPanel, Colors.White, 0.10));
+                Set(target, "UiPrimary", followAccent);
+                Set(target, "UiPrimaryText", accentText);
+                Set(target, "SwitchTrackOffBrush", Mix(followPanel, Colors.White, 0.12));
+                Set(target, "SwitchTrackBorderBrush", Color.FromArgb(0, 0, 0, 0));
+                Set(target, "SwitchTrackOnBrush", followAccent);
+                Set(target, "SwitchThumbOnBrush", accentText);
+                Set(target, "UiStatusBg", Mix(followPanel, followAccent, 0.12));
+                Set(target, "GameSwitchTrackOff", Mix(followPanel, Colors.White, 0.12));
+                Set(target, "GameSwitchTrackBorder", Mix(followPanel, Colors.White, 0.18));
+                Set(target, "GameSwitchThumbOn", accentText);
+            }
+
             // Dropdown/popup surfaces are always opaque, whatever the glass setting.
-            Set(target, "UiPopupBg", windows ? "#FF2B2B2B" : steamDark ? "#FF202329" : "#FF23262E");
+            Set(target, "UiPopupBg", windows ? Color.FromRgb(0x2B, 0x2B, 0x2B) : follow ? Mix(followPanel, Colors.White, 0.04) : steamDark ? Color.FromRgb(0x20, 0x23, 0x29) : Color.FromRgb(0x23, 0x26, 0x2E));
 
             // Glass effect (Apple-style): a softly colored backdrop, translucent cards with a diagonal sheen
             // and a specular rim that fades out. Tuned to a middle strength: the light-to-dark transitions
@@ -98,9 +149,10 @@ namespace PlayniteGameOverlay
             if (glass)
             {
                 Color bg = windows ? Color.FromRgb(0x20, 0x20, 0x20)
+                         : follow ? Mix(followPanel, Colors.Black, 0.2)
                          : steamDark ? Color.FromRgb(0x16, 0x18, 0x1D)
                          : Color.FromRgb(0x17, 0x1D, 0x25);
-                Color glow = windows ? GetWindowsAccent() : Color.FromRgb(0x4A, 0x9E, 0xFF);
+                Color glow = windows ? GetWindowsAccent() : follow ? followAccent : Color.FromRgb(0x4A, 0x9E, 0xFF);
                 Func<byte, Color> white = alpha => Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF);
 
                 // Backdrop the glass sits on: accent-tinted light in the top-left fading to a deeper base.
@@ -135,6 +187,7 @@ namespace PlayniteGameOverlay
 
                 // Dropdown selection: a muted accent wash on the opaque popup instead of the flat saturated blue.
                 Color popup = windows ? Color.FromRgb(0x2B, 0x2B, 0x2B)
+                            : follow ? Mix(followPanel, Colors.White, 0.04)
                             : steamDark ? Color.FromRgb(0x20, 0x23, 0x29)
                             : Color.FromRgb(0x23, 0x26, 0x2E);
                 Set(target, "ComboSelectedBg", Mix(popup, glow, 0.24));

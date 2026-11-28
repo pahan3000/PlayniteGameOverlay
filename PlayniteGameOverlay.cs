@@ -161,6 +161,10 @@ namespace PlayniteGameOverlay
                             log("Button A pressed - clicking focused element", "SDL_NAV");
                             overlayWindow.ClickFocusedElement();
                             break;
+                        case ControllerInput.X:
+                            log("Button X pressed - toggle achievement pin", "SDL_NAV");
+                            overlayWindow.TogglePinSelectedAchievement();
+                            break;
                         case ControllerInput.B:
                             if (!overlayWindow.TryCloseAchievementBrowser())
                             {
@@ -385,6 +389,7 @@ namespace PlayniteGameOverlay
 
             // Initialize overlay window
             overlayWindow = new OverlayWindow(Settings);
+            overlayWindow.ForceCloseGame = ForceCloseFromOverlay;
             overlayWindow.SaveSettingsCallback = () =>
             {
                 try { SaveSettingsSafely(Settings); }
@@ -442,6 +447,13 @@ namespace PlayniteGameOverlay
             cursorAutoHide = new CursorAutoHide(
                 () => Settings?.HideCursorOnGamepad != false && !WindowHelper.IsParked && IsCursorHideContext());
             cursorAutoHide.Start();
+            // Optional desktop-mode mouse lock while the controller is in use (never while the overlay is open).
+            try
+            {
+                PadMouseBlocker.Start(() => Settings?.BlockMouseWhileController == true && !WindowHelper.IsParked &&
+                                            !(overlayWindow != null && overlayWindow.IsVisible));
+            }
+            catch (Exception ex) { logger.Error($"PadMouseBlocker start failed: {ex.Message}"); }
             startupMark("timers + cursor hide");
 
 
@@ -946,7 +958,11 @@ namespace PlayniteGameOverlay
         private void HandlePadSquare()
         {
             if (TryPadSettings(w => { })) return;       // a settings window owns the pad
-            if (IsOverlayNavActive()) return;            // the in-game overlay does not use Square
+            if (IsOverlayNavActive())                    // in the overlay, Square pins / unpins the selected achievement
+            {
+                DispatchOverlayNav(() => overlayWindow?.TogglePinSelectedAchievement());
+                return;
+            }
             if (Settings != null && !Settings.EnableDesktopControllerNav)
                 return;
             if (!DesktopControllerNav.IsPlayniteDesktopForeground())
@@ -1031,6 +1047,7 @@ namespace PlayniteGameOverlay
         {
             overlayWindow.Close(); //close old window
             overlayWindow = new OverlayWindow(settings != null ? settings : Settings); //open new one
+            overlayWindow.ForceCloseGame = ForceCloseFromOverlay;
             overlayWindow.SaveSettingsCallback = () =>
             {
                 try { SaveSettingsSafely(Settings); }
@@ -1330,7 +1347,7 @@ namespace PlayniteGameOverlay
                 if (gameId.HasValue)
                     g0 = playniteAPI.Database.Games.Get(gameId.Value);
 
-                window.ViewModel.FixedRefreshDisplayMode = FpsLimiterBridge.IsFixedRefreshDisplay(playniteAPI);
+                window.ViewModel.FixedRefreshDisplayMode = FpsLimiterBridge.IsFixedRefreshDisplay(playniteAPI, g0);
                 var presets = FpsLimiterBridge.GetPresets(playniteAPI, g0);
                 window.ViewModel.LoadPresets(presets);
                 var rates = FpsLimiterBridge.GetSupportedRefreshRates(playniteAPI);
@@ -1412,6 +1429,7 @@ namespace PlayniteGameOverlay
             try { xInputPoller?.Stop(); } catch { }
             try { xInputPoller?.Dispose(); } catch { }
             try { cursorAutoHide?.Dispose(); } catch { }
+            try { PadMouseBlocker.Stop(); } catch { }
             xInputPoller = null;
             logger.Info("Stopping Overlay...");
 
@@ -2003,6 +2021,16 @@ namespace PlayniteGameOverlay
                 }
             }
             catch { return false; }
+        }
+
+        /// <summary>Overlay "Exit Game" button while Alt+F4 force-close is on: same kill as the hotkey, off the UI thread.</summary>
+        private void ForceCloseFromOverlay()
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { InstantForceCloseRunningGame(); }
+                catch (Exception ex) { logger.Error($"Force-close from overlay failed: {ex.Message}"); }
+            });
         }
 
         private void InstantForceCloseRunningGame()
@@ -4440,9 +4468,23 @@ namespace PlayniteGameOverlay
             if (game == null || overlayWindow == null)
                 return;
 
-            int? pid = FindRunningGameProcess(game, null)?.Id;
+            var showSw = Stopwatch.StartNew();
+            Action<string> mark = step => Breadcrumb.Write("ShowGameOverlay timing: " + step + " +" + showSw.ElapsedMilliseconds + " ms");
+
+            // Reuse the PID resolved at game start / first open while that process is still alive.
+            // The full process search (all processes + recursive install-dir exe scan) used to run
+            // on the UI thread on every open and stalled it for up to ~2 s in some games.
+            int? pid = null;
+            if (GameOverlayData != null && GameOverlayData.GameId == game.Id && GameOverlayData.ProcessId > 0 &&
+                WindowHelper.IsRestorableGameProcess(GameOverlayData.ProcessId))
+            {
+                pid = GameOverlayData.ProcessId;
+            }
+            if (!pid.HasValue || pid.Value <= 0)
+                pid = FindRunningGameProcess(game, null)?.Id;
             if ((!pid.HasValue || pid.Value <= 0) && GameOverlayData != null && GameOverlayData.ProcessId > 0)
                 pid = GameOverlayData.ProcessId;
+            mark("process lookup");
 
             // Fast path: reuse process/session metadata from game start, but always
             // re-read achievements so unlocks during the session appear live.
@@ -4469,20 +4511,29 @@ namespace PlayniteGameOverlay
                     log($"Failed to refresh achievements on overlay open: {ex.Message}", "ERROR");
                 }
 
+                mark("achievements");
                 RefreshGlobalSettingsCoverSource();
+                mark("cover source");
                 overlayWindow.UpdateGameOverlay(GameOverlayData);
+                mark("UpdateGameOverlay");
                 overlayWindow.RefreshFpsFromLimiter(playniteAPI, game.Id);
+                mark("RefreshFpsFromLimiter");
                 overlayWindow.ShowOverlay();
+                mark("ShowOverlay");
                 return;
             }
 
             // Slow path: first open or game/process mismatch — build full data once
             var gameOverlayData = CreateGameOverlayData(game, pid, gameStarted);
             GameOverlayData = gameOverlayData;
+            mark("CreateGameOverlayData");
             RefreshGlobalSettingsCoverSource();
             overlayWindow.UpdateGameOverlay(gameOverlayData);
+            mark("UpdateGameOverlay");
             overlayWindow.RefreshFpsFromLimiter(playniteAPI, game.Id);
+            mark("RefreshFpsFromLimiter");
             overlayWindow.ShowOverlay();
+            mark("ShowOverlay");
         }
 
         private GameOverlayData CreateGameOverlayData(Game game, int? processId, DateTime StartTime, bool loadAchievements = true)
@@ -6823,7 +6874,24 @@ namespace PlayniteGameOverlay
             return -1;
         }
 
+        private static readonly Dictionary<string, List<string>> _gameExecutablesCache =
+            new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
         private static List<string> GetGameExecutables(Game game)
+        {
+            // The recursive scan can be slow on big install folders; cache it per install directory.
+            string cacheKey = game?.InstallDirectory ?? "";
+            lock (_gameExecutablesCache)
+            {
+                if (_gameExecutablesCache.TryGetValue(cacheKey, out var cachedExes))
+                    return cachedExes;
+            }
+            var scanned = ScanGameExecutables(game);
+            lock (_gameExecutablesCache) _gameExecutablesCache[cacheKey] = scanned;
+            return scanned;
+        }
+
+        private static List<string> ScanGameExecutables(Game game)
         {
             var gameExecutables = new List<string>();
             try
@@ -7304,8 +7372,23 @@ namespace PlayniteGameOverlay
 
     }
 
-    public class AchievementData
+    public class AchievementData : System.ComponentModel.INotifyPropertyChanged
     {
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+
+        private bool _isPinned;
+        /// <summary>True when the player pinned this achievement (kept per game in the overlay settings).</summary>
+        public bool IsPinned
+        {
+            get => _isPinned;
+            set
+            {
+                if (_isPinned == value) return;
+                _isPinned = value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsPinned)));
+            }
+        }
+
         public string Name { get; set; }
         public string Description { get; set; }
         public bool IsUnlocked { get; set; }
@@ -7332,7 +7415,23 @@ namespace PlayniteGameOverlay
             }
         }
 
-        public string UnlockStateText => IsUnlocked ? "UNLOCKED" : "LOCKED";
+        public string UnlockStateText => IsUnlocked ? "Unlocked" : "Locked";
+
+        /// <summary>Desktop achievement preset: "2.1% of players have this achievement" (empty without global data).</summary>
+        public string DeckRarityText => GlobalPercent.HasValue
+            ? $"{GlobalPercent.Value:0.#}% of players have this achievement" : string.Empty;
+
+        /// <summary>Desktop achievement preset: "Unlocked Dec 2, 2021, 4:51 PM" / "Locked".</summary>
+        public string DeckStatusText
+        {
+            get
+            {
+                if (!IsUnlocked) return "Locked";
+                return UnlockDate.HasValue
+                    ? "Unlocked " + UnlockDate.Value.ToString("MMM d, yyyy, h:mm tt", System.Globalization.CultureInfo.CurrentCulture)
+                    : "Unlocked";
+            }
+        }
 
         /// <summary>Steam-style rarity label + percent, e.g. "Rare · 8.2%".</summary>
         public string RarityText
@@ -7343,9 +7442,9 @@ namespace PlayniteGameOverlay
                     return string.Empty;
                 double p = GlobalPercent.Value;
                 string tier;
-                if (p < 5.0) tier = "Extremely Rare";
-                else if (p < 10.0) tier = "Ultra Rare";
-                else if (p < 20.0) tier = "Very Rare";
+                if (p < 5.0) tier = "Extremely rare";
+                else if (p < 10.0) tier = "Ultra rare";
+                else if (p < 20.0) tier = "Very rare";
                 else if (p < 50.0) tier = "Rare";
                 else if (p < 80.0) tier = "Uncommon";
                 else tier = "Common";
@@ -7353,16 +7452,16 @@ namespace PlayniteGameOverlay
             }
         }
 
-        /// <summary>Tier name only, e.g. "Very Rare".</summary>
+        /// <summary>Tier name only, e.g. "Very rare".</summary>
         public string RarityTierText
         {
             get
             {
                 if (!GlobalPercent.HasValue) return string.Empty;
                 double p = GlobalPercent.Value;
-                if (p < 5.0) return "Extremely Rare";
-                if (p < 10.0) return "Ultra Rare";
-                if (p < 20.0) return "Very Rare";
+                if (p < 5.0) return "Extremely rare";
+                if (p < 10.0) return "Ultra rare";
+                if (p < 20.0) return "Very rare";
                 if (p < 50.0) return "Rare";
                 if (p < 80.0) return "Uncommon";
                 return "Common";
@@ -7511,6 +7610,13 @@ namespace PlayniteGameOverlay
         public double? GlobalPercentUnlocked { get; set; }
     }
 
+    /// <summary>An achievement the player pinned in the overlay (matched by game + achievement name).</summary>
+    public class PinnedAchievement
+    {
+        public Guid GameId { get; set; }
+        public string Name { get; set; }
+    }
+
     public class SuppressedInstantPlayAction
     {
         public Guid GameId { get; set; }
@@ -7530,6 +7636,7 @@ namespace PlayniteGameOverlay
         public double BackdropDim { get; set; }
         public bool UseWindowsAccent { get; set; }
         public bool UseCoverAccent { get; set; }
+        public bool FollowPlayniteTheme { get; set; }
 
         public static OverlayAppearancePreset FromSettings(string name, OverlaySettings settings)
         {
@@ -7544,7 +7651,8 @@ namespace PlayniteGameOverlay
                 PanelGlassStrength = settings.PanelGlassStrength,
                 BackdropDim = settings.BackdropDim,
                 UseWindowsAccent = settings.UseWindowsAccent,
-                UseCoverAccent = settings.UseCoverAccent
+                UseCoverAccent = settings.UseCoverAccent,
+                FollowPlayniteTheme = settings.FollowPlayniteTheme
             };
         }
 
@@ -7564,7 +7672,8 @@ namespace PlayniteGameOverlay
                 Math.Abs(PanelGlassStrength - settings.PanelGlassStrength) < 0.005 &&
                 Math.Abs(BackdropDim - settings.BackdropDim) < 0.005 &&
                 UseWindowsAccent == settings.UseWindowsAccent &&
-                UseCoverAccent == settings.UseCoverAccent;
+                UseCoverAccent == settings.UseCoverAccent &&
+                FollowPlayniteTheme == settings.FollowPlayniteTheme;
         }
 
         public void ApplyTo(OverlaySettings settings)
@@ -7572,6 +7681,7 @@ namespace PlayniteGameOverlay
             if (settings == null) return;
             settings.UseWindowsAccent = UseWindowsAccent;
             settings.UseCoverAccent = UseCoverAccent;
+            settings.FollowPlayniteTheme = FollowPlayniteTheme;
             settings.AccentColor = AccentColor;
             settings.PanelBackgroundColor = PanelBackgroundColor;
             settings.PanelOpacity = PanelOpacity;
@@ -7750,13 +7860,14 @@ namespace PlayniteGameOverlay
 
         // Extension settings windows have their own preset so existing custom in-game
         // overlay colors are preserved until the user chooses an overlay preset.
-        private string _settingsThemePreset = "Steam Dark";
+        private string _settingsThemePreset = "Follow Playnite";
         public string SettingsThemePreset
         {
             get => _settingsThemePreset;
             set => SetValue(ref _settingsThemePreset,
                 string.Equals(value, "Steam Dark", StringComparison.OrdinalIgnoreCase) ? "Steam Dark" :
-                string.Equals(value, "Windows 11", StringComparison.OrdinalIgnoreCase) ? "Windows 11" : "Steam");
+                string.Equals(value, "Windows 11", StringComparison.OrdinalIgnoreCase) ? "Windows 11" :
+                string.Equals(value, "Follow Playnite", StringComparison.OrdinalIgnoreCase) ? "Follow Playnite" : "Steam");
         }
         private string _settingsThemePresetBackup;
 
@@ -7797,6 +7908,7 @@ namespace PlayniteGameOverlay
         private double _customPanelGlassStrength = 0.5;
         private double _customBackdropDim = 0.15;
         private bool _customUseCoverAccent;
+        private bool _followPlayniteTheme;
         private AspectRatio _aspectRatio = AspectRatio.Portrait;
 
         // Toggle properties for showing/hiding buttons
@@ -7812,6 +7924,8 @@ namespace PlayniteGameOverlay
         private bool _showFpsLimiterPanel = true;
         private bool _showGameVolume = true;
         private bool _hideCursorOnGamepad = true;
+        private bool _blockMouseWhileController;
+        private bool _blockMouseWhileControllerBackup;
         private bool _showGamepadHints = true; // on-screen button prompts in the overlay (default on for new users)
         private bool _pauseGameWhileOverlayOpen = true; // freeze game while overlay open (on by default; see loader)
 
@@ -8288,6 +8402,34 @@ namespace PlayniteGameOverlay
                 value ?? new List<SuppressedInstantPlayAction>());
         }
 
+        private List<PinnedAchievement> _pinnedAchievements = new List<PinnedAchievement>();
+        /// <summary>Achievements pinned from the overlay's achievement browser.</summary>
+        public List<PinnedAchievement> PinnedAchievements
+        {
+            get => _pinnedAchievements ?? (_pinnedAchievements = new List<PinnedAchievement>());
+            set => SetValue(ref _pinnedAchievements, value ?? new List<PinnedAchievement>());
+        }
+
+        public bool IsAchievementPinned(Guid gameId, string name)
+        {
+            if (gameId == Guid.Empty || string.IsNullOrEmpty(name)) return false;
+            return PinnedAchievements.Any(x => x != null && x.GameId == gameId &&
+                string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Pins or unpins an achievement and saves the settings.</summary>
+        public void SetAchievementPinned(Guid gameId, string name, bool pinned)
+        {
+            if (gameId == Guid.Empty || string.IsNullOrEmpty(name)) return;
+            var list = PinnedAchievements;
+            list.RemoveAll(x => x != null && x.GameId == gameId &&
+                string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (pinned)
+                list.Add(new PinnedAchievement { GameId = gameId, Name = name });
+            OnPropertyChanged(nameof(PinnedAchievements));
+            try { plugin?.SaveSettingsSafely(this); } catch { /* best effort */ }
+        }
+
         public bool HasSuppressedInstantPlayAction(Guid gameId, string actionKey)
         {
             return SuppressedInstantPlayActions.Any(x =>
@@ -8540,6 +8682,13 @@ namespace PlayniteGameOverlay
             set => SetValue(ref _useCoverAccent, value);
         }
 
+        /// <summary>When true ("Follow Playnite" preset), panel and accent colors follow Playnite's current theme.</summary>
+        public bool FollowPlayniteTheme
+        {
+            get => _followPlayniteTheme;
+            set => SetValue(ref _followPlayniteTheme, value);
+        }
+
         /// <summary>Saved Custom preset accent so switching presets does not lose user colors.</summary>
         public string CustomAccentColor
         {
@@ -8594,6 +8743,7 @@ namespace PlayniteGameOverlay
         public void RestoreCustomAppearance()
         {
             UseWindowsAccent = false;
+            FollowPlayniteTheme = false;
             UseCoverAccent = _customUseCoverAccent;
             AccentColor = string.IsNullOrWhiteSpace(_customAccentColor) ? "#66C0F4" : _customAccentColor;
             PanelBackgroundColor = string.IsNullOrWhiteSpace(_customPanelBackgroundColor) ? "#1A1D23" : _customPanelBackgroundColor;
@@ -8731,6 +8881,13 @@ namespace PlayniteGameOverlay
             set => SetValue(ref _hideCursorOnGamepad, value);
         }
 
+        /// <summary>Desktop mode: ignore the mouse while the controller is the active input device (shake the mouse or press a key to take over).</summary>
+        public bool BlockMouseWhileController
+        {
+            get => _blockMouseWhileController;
+            set => SetValue(ref _blockMouseWhileController, value);
+        }
+
 
         /// <summary>Suspend (freeze) the game process while the overlay is open. On by default.</summary>
         public bool PauseGameWhileOverlayOpen
@@ -8823,6 +8980,7 @@ namespace PlayniteGameOverlay
         private double _backdropDimBackup;
         private bool _useWindowsAccentBackup;
         private bool _useCoverAccentBackup;
+        private bool _followPlayniteThemeBackup;
         private bool _customUseCoverAccentBackup;
         private string _customAccentColorBackup;
         private string _customPanelBackgroundColorBackup;
@@ -8949,6 +9107,8 @@ namespace PlayniteGameOverlay
                     InstantPlayDisabledGames = new List<Guid>(savedSettings.InstantPlayDisabledGames);
                 if (savedSettings.SuppressedInstantPlayActions != null)
                     SuppressedInstantPlayActions = new List<SuppressedInstantPlayAction>(savedSettings.SuppressedInstantPlayActions);
+                if (savedSettings.PinnedAchievements != null)
+                    PinnedAchievements = new List<PinnedAchievement>(savedSettings.PinnedAchievements);
                 // New setting: default ON when missing from older config files
                 try
                 {
@@ -9046,10 +9206,12 @@ namespace PlayniteGameOverlay
                 PanelCornerRadius = savedSettings.PanelCornerRadius;
                 PanelGlassBorder = savedSettings.PanelGlassBorder;
                 SettingsMenuGlass = savedSettings.SettingsMenuGlass;
+                BlockMouseWhileController = savedSettings.BlockMouseWhileController;
                 PanelGlassStrength = savedSettings.PanelGlassStrength;
                 BackdropDim = savedSettings.BackdropDim;
                 UseWindowsAccent = savedSettings.UseWindowsAccent;
                 UseCoverAccent = savedSettings.UseCoverAccent;
+                FollowPlayniteTheme = savedSettings.FollowPlayniteTheme;
                 if (!string.IsNullOrWhiteSpace(savedSettings.CustomAccentColor))
                     CustomAccentColor = savedSettings.CustomAccentColor;
                 if (!string.IsNullOrWhiteSpace(savedSettings.CustomPanelBackgroundColor))
@@ -9215,10 +9377,12 @@ namespace PlayniteGameOverlay
             _panelCornerRadiusBackup = PanelCornerRadius;
             _panelGlassBorderBackup = PanelGlassBorder;
             _settingsMenuGlassBackup = SettingsMenuGlass;
+            _blockMouseWhileControllerBackup = BlockMouseWhileController;
             _panelGlassStrengthBackup = PanelGlassStrength;
             _backdropDimBackup = BackdropDim;
             _useWindowsAccentBackup = UseWindowsAccent;
             _useCoverAccentBackup = UseCoverAccent;
+            _followPlayniteThemeBackup = FollowPlayniteTheme;
             _customUseCoverAccentBackup = CustomUseCoverAccent;
             _customAccentColorBackup = CustomAccentColor;
             _customPanelBackgroundColorBackup = CustomPanelBackgroundColor;
@@ -9323,10 +9487,12 @@ namespace PlayniteGameOverlay
             PanelCornerRadius = _panelCornerRadiusBackup;
             PanelGlassBorder = _panelGlassBorderBackup;
             SettingsMenuGlass = _settingsMenuGlassBackup;
+            BlockMouseWhileController = _blockMouseWhileControllerBackup;
             PanelGlassStrength = _panelGlassStrengthBackup;
             BackdropDim = _backdropDimBackup;
             UseWindowsAccent = _useWindowsAccentBackup;
             UseCoverAccent = _useCoverAccentBackup;
+            FollowPlayniteTheme = _followPlayniteThemeBackup;
             CustomUseCoverAccent = _customUseCoverAccentBackup;
             CustomAccentColor = _customAccentColorBackup;
             CustomPanelBackgroundColor = _customPanelBackgroundColorBackup;

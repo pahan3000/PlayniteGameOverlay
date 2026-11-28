@@ -28,12 +28,17 @@ namespace PlayniteGameOverlay
         {
             // Dynamic presets follow the active game's cover, falling back to the saved accent
             // when no local cover image is available.
+            bool followPlaynite = s != null && s.FollowPlayniteTheme && !s.UseCoverAccent && !s.UseWindowsAccent;
             Color accent = s != null && s.UseCoverAccent
                 ? Parse(ExtractCoverAccentHex(coverImagePath, s.AccentColor), DefaultAccent)
                 : (s != null && s.UseWindowsAccent
                     ? Parse(WindowsAccentHex(), DefaultAccent)
-                    : Parse(s?.AccentColor, DefaultAccent));
-            Color panel = Parse(s?.PanelBackgroundColor, DefaultPanel);
+                    : (followPlaynite
+                        ? (PlayniteAccentColor() ?? Parse(s?.AccentColor, DefaultAccent))
+                        : Parse(s?.AccentColor, DefaultAccent)));
+            Color panel = followPlaynite
+                ? (PlaynitePanelColor() ?? Parse(s?.PanelBackgroundColor, DefaultPanel))
+                : Parse(s?.PanelBackgroundColor, DefaultPanel);
             double opacity = Math.Max(0.3, Math.Min(1.0, s?.PanelOpacity ?? 1.0));
             double radius = Math.Max(0, Math.Min(28, s?.PanelCornerRadius ?? 10));
             double dim = Math.Max(0, Math.Min(0.85, s?.BackdropDim ?? 0));
@@ -71,6 +76,70 @@ namespace PlayniteGameOverlay
                 Dim = dim,
                 GlassStrength = glassStrength
             };
+        }
+
+        // ---- "Follow Playnite" preset: colors come from the theme Playnite is using right now ----
+        private static readonly string[] PlaynitePanelKeys =
+            { "PopupBackgroundBrush", "WindowBackgroundBrush", "ControlBackgroundBrush", "MainBackgroundBrush", "NormalBrush" };
+        private static readonly string[] PlayniteAccentKeys =
+            { "HighlightGlyphBrush", "AccentBrush", "GlyphBrush" };
+
+        private static Color? FindPlayniteColor(string[] keys)
+        {
+            try
+            {
+                var app = System.Windows.Application.Current;
+                if (app == null) return null;
+                Func<Color?> find = () =>
+                {
+                    foreach (var key in keys)
+                    {
+                        object r = app.TryFindResource(key);
+                        var brush = r as SolidColorBrush;
+                        if (brush != null) return brush.Color;
+                        if (r is Color) return (Color)r;
+                    }
+                    return null;
+                };
+                return app.Dispatcher.CheckAccess() ? find() : (Color?)app.Dispatcher.Invoke(find);
+            }
+            catch { return null; }
+        }
+
+        private static double Luminance(Color c)
+        {
+            return (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+        }
+
+        /// <summary>Playnite's panel/background color, kept dark enough for the overlay's white text.</summary>
+        public static Color? PlaynitePanelColor()
+        {
+            Color? c = FindPlayniteColor(PlaynitePanelKeys);
+            if (!c.HasValue) return null;
+            Color v = Color.FromRgb(c.Value.R, c.Value.G, c.Value.B);
+            double l = Luminance(v);
+            if (l > 0.22)
+            {
+                double k = 0.22 / l;
+                v = Color.FromRgb((byte)(v.R * k), (byte)(v.G * k), (byte)(v.B * k));
+            }
+            return v;
+        }
+
+        /// <summary>Playnite's highlight color, brightened if it is too dark to read on the panel.</summary>
+        public static Color? PlayniteAccentColor()
+        {
+            Color? c = FindPlayniteColor(PlayniteAccentKeys);
+            if (!c.HasValue) return null;
+            Color v = Color.FromRgb(c.Value.R, c.Value.G, c.Value.B);
+            double l = Luminance(v);
+            if (l < 0.35)
+            {
+                double k = l < 0.01 ? 0 : 0.35 / l;
+                if (k == 0) return DefaultAccent;
+                v = Color.FromRgb((byte)Math.Min(255, v.R * k), (byte)Math.Min(255, v.G * k), (byte)Math.Min(255, v.B * k));
+            }
+            return v;
         }
 
         /// <summary>Finds a vivid, representative accent in a game cover and brightens it for UI contrast.</summary>

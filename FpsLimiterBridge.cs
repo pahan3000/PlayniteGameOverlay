@@ -58,19 +58,29 @@ namespace PlayniteGameOverlay
 
         public static bool IsAvailable(IPlayniteAPI api) => GetService(api) != null;
 
-        public static bool IsFixedRefreshDisplay(IPlayniteAPI api)
+        public static bool IsFixedRefreshDisplay(IPlayniteAPI api) => IsFixedRefreshDisplay(api, null);
+
+        /// <summary>
+        /// Display type is per-monitor in FPS Limiter, so ask the service for the game's monitor profile.
+        /// Settings.FixedRefreshDisplayMode is only the legacy global seed and is not what the UI edits.
+        /// </summary>
+        public static bool IsFixedRefreshDisplay(IPlayniteAPI api, Game game)
         {
             var service = GetService(api);
             if (service == null) return false;
             try
             {
+                var method = _serviceType.GetMethod("IsFixedRefreshDisplay", new[] { typeof(Game) });
+                if (method != null)
+                    return Convert.ToBoolean(method.Invoke(service, new object[] { game }));
+
                 var settings = _serviceType.GetProperty("Settings")?.GetValue(service);
                 var property = settings?.GetType().GetProperty("FixedRefreshDisplayMode");
                 return property != null && Convert.ToBoolean(property.GetValue(settings));
             }
             catch (Exception ex)
             {
-                Logger.Warn($"Display mode lookup failed: {ex.Message}");
+                Logger.Warn($"Display mode lookup failed: {ex.InnerException?.Message ?? ex.Message}");
                 return false;
             }
         }

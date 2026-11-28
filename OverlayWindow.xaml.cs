@@ -43,6 +43,12 @@ namespace PlayniteGameOverlay
         /// <summary>Called after panel drag so the plugin can persist offsets.</summary>
         public Action SaveSettingsCallback { get; set; }
 
+        /// <summary>
+        /// Set by the extension: the instant force-kill used by the Alt+F4 hotkey. The overlay's Exit Game
+        /// button uses it too while "Alt+F4 force-close" is enabled.
+        /// </summary>
+        public Action ForceCloseGame { get; set; }
+
         public bool Active = false;
 
         /// <summary>The overlay was opened over a true exclusive-fullscreen game (see WindowHelper).</summary>
@@ -63,6 +69,7 @@ namespace PlayniteGameOverlay
             // The volume panel sits under the achievements panel in the left column. When that panel
             // appears or disappears, the volume panel must not move (it would overlap the FPS panel).
             AchievementPanel.IsVisibleChanged += (s0, e0) => KeepAudioPanelInPlace();
+            IsVisibleChanged += (s0, e0) => { if (!IsVisible) CloseFriendsWindow(); };
             AchievementPanel.SizeChanged += (s0, e0) => KeepAudioPanelInPlace();
             Settings = settings;
             ApplyTheme(settings);
@@ -298,6 +305,7 @@ namespace PlayniteGameOverlay
             ViewModel.SonyPadDetected = PadPrompts.SonyDetected;
             ViewModel.ShowSuspendButton = settings?.EnableSuspendMinimize ?? true;
             ViewModel.AchievementStyle = settings?.AchievementStyle ?? "Console";
+            ViewModel.PinSettings = settings;
             // Battery visibility applied in InitializeBatteryDisplay via Settings
             ViewModel.InitializeShortcutButtons(settings);
         }
@@ -365,6 +373,21 @@ namespace PlayniteGameOverlay
 
         private void CloseGame()
         {
+            // "Alt+F4 force-close" on: Exit Game kills the game the same way the hotkey does.
+            if (Settings != null && Settings.EnableAltF4InstantClose && ForceCloseGame != null)
+            {
+                try
+                {
+                    ForceCloseGame();
+                    this.Hide();
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger.Log($"Force close from overlay failed, closing normally: {ex.Message}", "WARNING");
+                }
+            }
+
             _gameStateManager.CloseGame(CreateGameOverlayDataFromViewModel());
             this.Hide();
         }
@@ -389,6 +412,7 @@ namespace PlayniteGameOverlay
             // Windows that already exist, so the new friends window can be recognised.
             var before = new System.Collections.Generic.HashSet<IntPtr>(WindowHelper.GetSteamWindows());
             InputPaused = true;            // controller / keys belong to the friends window now
+            StartTaskbarGuard();           // the taskbar must not pop up over the overlay
             WindowHelper.AllowForegroundHandoff();
             try
             {
@@ -434,6 +458,7 @@ namespace PlayniteGameOverlay
 
                     if (target != IntPtr.Zero)
                     {
+                        _friendsHwnd = target;
                         focusTries++;
                         if (WindowHelper.BringAboveOverlay(target) || focusTries >= 12)
                         {
@@ -450,6 +475,40 @@ namespace PlayniteGameOverlay
                 }
             };
             watch.Start();
+        }
+
+        private DispatcherTimer _taskbarGuard;
+        private IntPtr _friendsHwnd = IntPtr.Zero;   // the Steam friends window we opened
+
+        /// <summary>
+        /// While the Steam friends window is in front, keep the Windows taskbar from popping up over the
+        /// overlay and the friends window above the overlay. Runs until the overlay closes; the check only
+        /// acts when the window order was actually changed by Windows.
+        /// </summary>
+        private void StartTaskbarGuard()
+        {
+            try
+            {
+                _taskbarGuard?.Stop();
+                _taskbarGuard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+                _taskbarGuard.Tick += (s, e) =>
+                {
+                    if (!IsVisible || !Active) { _taskbarGuard.Stop(); return; }
+                    WindowHelper.KeepOverlayAboveTaskbar(new WindowInteropHelper(this).Handle,
+                        InputPaused ? _friendsHwnd : IntPtr.Zero);
+                };
+                _taskbarGuard.Start();
+            }
+            catch { }
+        }
+
+        /// <summary>The overlay was closed: close the friends list we opened and stop guarding the taskbar.</summary>
+        private void CloseFriendsWindow()
+        {
+            try { _taskbarGuard?.Stop(); } catch { }
+            IntPtr h = _friendsHwnd;
+            _friendsHwnd = IntPtr.Zero;
+            if (h != IntPtr.Zero) WindowHelper.CloseWindow(h);
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -589,7 +648,7 @@ namespace PlayniteGameOverlay
                 // Always re-pull presets + refresh rates from extension (pass game for per-monitor lists)
                 try
                 {
-                    ViewModel.FixedRefreshDisplayMode = FpsLimiterBridge.IsFixedRefreshDisplay(api);
+                    ViewModel.FixedRefreshDisplayMode = FpsLimiterBridge.IsFixedRefreshDisplay(api, game);
                     var presets = FpsLimiterBridge.GetPresets(api, game);
                     ViewModel.LoadPresets(presets);
                     var rates = FpsLimiterBridge.GetSupportedRefreshRates(api);
@@ -672,6 +731,7 @@ namespace PlayniteGameOverlay
             try
             {
                 ViewModel.AchievementStyle = s?.AchievementStyle ?? "Console";
+                if (s != null) ViewModel.PinSettings = s;
                 var t = OverlayTheme.Compute(s, ViewModel?.CoverImagePath);
                 Resources["AccentBrush"] = FrozenBrush(t.Accent);
                 Resources["AccentDarkBrush"] = FrozenBrush(t.AccentDark);
@@ -2085,6 +2145,13 @@ namespace PlayniteGameOverlay
             {
                 if (RevealFocusIfHidden()) { e.Handled = true; return; }
             }
+            if (e.Key == System.Windows.Input.Key.P && ViewModel != null && ViewModel.IsAchievementBrowserOpen &&
+                System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.None)
+            {
+                TogglePinSelectedAchievement();
+                e.Handled = true;
+                return;
+            }
             if (e.Key == System.Windows.Input.Key.Escape)
             {
                 if (ViewModel != null && ViewModel.TryCloseAchievementBrowser())
@@ -2567,18 +2634,56 @@ namespace PlayniteGameOverlay
             }
         }
 
-        private static readonly string[] AchievementFilterOrder = { "All", "Unlocked", "Locked" };
+        /// <summary>Pins / unpins the highlighted achievement (P key, X / Square on a controller) and keeps it selected.</summary>
+        public void TogglePinSelectedAchievement()
+        {
+            Dispatcher.Invoke(() => TogglePinAchievement(AchievementListBox?.SelectedItem as AchievementData));
+        }
+
+        /// <summary>Pin button on a row (mouse).</summary>
+        private void AchievementPinButton_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            TogglePinAchievement((sender as FrameworkElement)?.DataContext as AchievementData);
+        }
+
+        private void TogglePinAchievement(AchievementData item)
+        {
+            {
+                if (ViewModel == null || !ViewModel.IsAchievementBrowserOpen || AchievementListBox == null) return;
+                if (item == null) return;
+                if (item.IsUnlocked) return;   // only locked achievements can be pinned
+
+                ViewModel.TogglePin(item);
+
+                // The list was re-sorted: keep the same achievement selected and in view.
+                int idx = ViewModel.FilteredAchievements.IndexOf(item);
+                if (idx < 0) idx = Math.Min(AchievementListBox.SelectedIndex, ViewModel.FilteredAchievements.Count - 1);
+                if (idx >= 0)
+                {
+                    AchievementListBox.SelectedIndex = idx;
+                    EnsureAchievementListFocus(idx);
+                }
+                _logger.Log($"Achievement '{item.Name}' pinned={item.IsPinned}", "SDL_NAV");
+            }
+        }
+
+        private static readonly bool AchievementFilterTabsVisible = true;
+        private static readonly string[] AchievementFilterOrder = { "All", "Unlocked", "Locked", "Pinned" };
 
         private void CycleAchievementFilter(int direction)
         {
+            // The filter tabs were removed from the achievement browser; cycling would filter the list with no visible indicator.
+            if (!AchievementFilterTabsVisible) return;
             if (ViewModel == null)
                 return;
 
             string current = ViewModel.AchievementFilter ?? "All";
-            int idx = Array.IndexOf(AchievementFilterOrder, current);
+            var order = ViewModel.HasPinned ? AchievementFilterOrder : AchievementFilterOrder.Where(f => f != "Pinned").ToArray();
+            int idx = Array.IndexOf(order, current);
             if (idx < 0) idx = 0;
-            int next = (idx + direction + AchievementFilterOrder.Length) % AchievementFilterOrder.Length;
-            string nextFilter = AchievementFilterOrder[next];
+            int next = (idx + direction + order.Length) % order.Length;
+            string nextFilter = order[next];
 
             if (ViewModel.SetAchievementFilterCommand != null &&
                 ViewModel.SetAchievementFilterCommand.CanExecute(nextFilter))

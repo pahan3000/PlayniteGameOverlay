@@ -181,6 +181,15 @@ namespace PlayniteGameOverlay
                     }
                 }
 
+                // AttachThreadInput joins our input queue with the other thread's. If that thread
+                // belongs to an NtSuspended game (e.g. a parked game that still owns the foreground),
+                // the UI thread blocks until the game is resumed. Use the non-attaching path then.
+                if (IsAnyProcessFrozen || IsParked)
+                {
+                    SafeRestoreAndFocus(hwnd);
+                    return;
+                }
+
                 if (foregroundThread != 0 && foregroundThread != currentThread)
                     attachedFg = AttachThreadInput(currentThread, foregroundThread, true);
                 if (targetThread != 0 && targetThread != currentThread && targetThread != foregroundThread)
@@ -1442,6 +1451,8 @@ namespace PlayniteGameOverlay
             {
                 int pid = _parkedProcessId > 0 ? _parkedProcessId : _suspendedProcessId;
                 IntPtr hwnd = _parkedWindowHwnd;
+                bool aliveBefore = pid > 0 && IsPidAlive(pid);
+                Breadcrumb.Write("ResumeAndRestore: pid=" + pid + " aliveBeforeResume=" + aliveBefore);
 
                 // Always resume every tracked PID (and clear list) even if IsParked was wrong
                 ResumeGameProcess(); // also FlushSuspendSegment
@@ -1471,6 +1482,7 @@ namespace PlayniteGameOverlay
                 // Restoring a DX12 swap chain the same instant as NtResume can trigger
                 // Forza FHE11 / device-removed crashes.
                 try { Thread.Sleep(200); } catch { }
+                Breadcrumb.Write("ResumeAndRestore: pid=" + pid + " aliveAfterResume=" + (pid > 0 && IsPidAlive(pid)));
 
                 // Fullscreen games often recreate their window on mode changes: a stale handle
                 // would silently leave the game minimized/black after resume.
@@ -2168,6 +2180,67 @@ namespace PlayniteGameOverlay
             }
             catch { }
             return result;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr hWndParent, IntPtr hWndChildAfter, string lpszClass, string lpszWindow);
+
+        /// <summary>True when <paramref name="candidate"/> sits above <paramref name="reference"/> in the Z-order.</summary>
+        private static bool IsAboveInZOrder(IntPtr candidate, IntPtr reference)
+        {
+            IntPtr h = reference;
+            for (int i = 0; i < 4000; i++)
+            {
+                h = GetWindow(h, 3 /* GW_HWNDPREV */);
+                if (h == IntPtr.Zero) return false;
+                if (h == candidate) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Windows lifts the taskbar over a full-screen window as soon as a non-fullscreen window (the Steam
+        /// friends list) takes the foreground. When that happens the overlay is put back above the taskbar and
+        /// the friends window back above the overlay (both without taking focus), so the taskbar never shows
+        /// and the friends window is never hidden behind the overlay. Does nothing unless the order is wrong.
+        /// </summary>
+        public static void KeepOverlayAboveTaskbar(IntPtr overlay, IntPtr friends)
+        {
+            if (overlay == IntPtr.Zero) return;
+            try
+            {
+                bool friendsValid = friends != IntPtr.Zero && IsWindow(friends) && IsWindowVisible(friends);
+
+                bool taskbarAbove = false;
+                IntPtr main = FindWindow("Shell_TrayWnd", null);
+                if (main != IntPtr.Zero && IsAboveInZOrder(main, overlay)) taskbarAbove = true;
+                IntPtr sec = IntPtr.Zero;
+                for (int i = 0; i < 8 && !taskbarAbove; i++)
+                {
+                    sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
+                    if (sec == IntPtr.Zero) break;
+                    if (IsAboveInZOrder(sec, overlay)) taskbarAbove = true;
+                }
+
+                bool friendsBelow = friendsValid && !IsAboveInZOrder(friends, overlay);
+
+                if (taskbarAbove)
+                    SetWindowPos(overlay, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (friendsValid && (taskbarAbove || friendsBelow))
+                    SetWindowPos(friends, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            catch { /* best-effort */ }
+        }
+
+        /// <summary>Ask a window to close (WM_CLOSE), e.g. the Steam friends list we opened.</summary>
+        public static void CloseWindow(IntPtr hwnd)
+        {
+            try
+            {
+                if (hwnd != IntPtr.Zero && IsWindow(hwnd))
+                    PostMessage(hwnd, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch { }
         }
 
         /// <summary>Let another program take the foreground from us (e.g. Steam opening a window).</summary>

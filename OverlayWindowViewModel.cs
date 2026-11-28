@@ -287,7 +287,78 @@ namespace PlayniteGameOverlay
                 _lastAchievement = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(LastAchievementTimeText));
+                RefreshPanelAchievement();
             }
+        }
+
+        // ---- Pinned achievements ----
+
+        /// <summary>Where pins are stored (set by the overlay window).</summary>
+        internal OverlaySettings PinSettings { get; set; }
+
+        public ICommand TogglePinCommand { get; private set; }
+
+        private AchievementData _panelAchievement;
+        /// <summary>What the overlay's achievement panel shows: the first pinned achievement (locked ones first), else the most recent unlock.</summary>
+        public AchievementData PanelAchievement
+        {
+            get => _panelAchievement ?? _lastAchievement;
+            private set { _panelAchievement = value; OnPropertyChanged(); }
+        }
+
+        public bool IsPanelShowingPinned => _panelAchievement != null && _panelAchievement.IsPinned;
+        public string PanelHeaderText => IsPanelShowingPinned ? "PINNED ACHIEVEMENT" : "RECENT ACHIEVEMENT";
+        public string PanelSubText
+        {
+            get
+            {
+                if (!IsPanelShowingPinned) return LastAchievementTimeText;
+                var a = _panelAchievement;
+                return a.IsUnlocked ? (a.UnlockDate.HasValue ? "Unlocked " + a.UnlockDate.Value.ToString("d") : "Unlocked") : "Locked";
+            }
+        }
+
+        public int PinnedCount => Achievements.Count(a => a.IsPinned);
+        public bool HasPinned => PinnedCount > 0;
+        public string PinnedExtraText
+        {
+            get
+            {
+                int extra = PinnedCount - 1;
+                return IsPanelShowingPinned && extra > 0 ? $"+{extra} more pinned" : string.Empty;
+            }
+        }
+
+        private void RefreshPanelAchievement()
+        {
+            var pins = Achievements.Where(a => a.IsPinned).ToList();
+            _panelAchievement = pins.FirstOrDefault(a => !a.IsUnlocked) ?? pins.FirstOrDefault();
+            OnPropertyChanged(nameof(PanelAchievement));
+            OnPropertyChanged(nameof(IsPanelShowingPinned));
+            OnPropertyChanged(nameof(PanelHeaderText));
+            OnPropertyChanged(nameof(PanelSubText));
+            OnPropertyChanged(nameof(PinnedCount));
+            OnPropertyChanged(nameof(HasPinned));
+            OnPropertyChanged(nameof(PinnedExtraText));
+        }
+
+        /// <summary>Pins / unpins an achievement, saves it, and re-sorts the list.</summary>
+        public void TogglePin(AchievementData a)
+        {
+            if (a == null) return;
+            if (a.IsUnlocked) return;   // only locked achievements can be pinned
+            a.IsPinned = !a.IsPinned;
+            try { PinSettings?.SetAchievementPinned(GameId, a.Name, a.IsPinned); } catch { }
+            // Unpinned the last one while looking at the Pinned tab: fall back to All.
+            if (AchievementFilter == "Pinned" && !Achievements.Any(x => x.IsPinned))
+                _achievementFilter = "All";
+            ApplyAchievementFilter();
+            OnPropertyChanged(nameof(AchievementFilter));
+            OnPropertyChanged(nameof(IsFilterAll));
+            OnPropertyChanged(nameof(IsFilterUnlocked));
+            OnPropertyChanged(nameof(IsFilterLocked));
+            OnPropertyChanged(nameof(IsFilterPinned));
+            RefreshPanelAchievement();
         }
 
         public string LastAchievementTimeText { 
@@ -370,12 +441,14 @@ namespace PlayniteGameOverlay
                 OnPropertyChanged(nameof(IsFilterAll));
                 OnPropertyChanged(nameof(IsFilterUnlocked));
                 OnPropertyChanged(nameof(IsFilterLocked));
+                OnPropertyChanged(nameof(IsFilterPinned));
             }
         }
 
         public bool IsFilterAll => AchievementFilter == "All";
         public bool IsFilterUnlocked => AchievementFilter == "Unlocked";
         public bool IsFilterLocked => AchievementFilter == "Locked";
+        public bool IsFilterPinned => AchievementFilter == "Pinned";
 
         public string AchievementStyle
         {
@@ -398,8 +471,11 @@ namespace PlayniteGameOverlay
         public int UnlockedCount
         {
             get => _unlockedCount;
-            set { _unlockedCount = value; OnPropertyChanged(); }
+            set { _unlockedCount = value; OnPropertyChanged(); OnPropertyChanged(nameof(LockedCount)); }
         }
+
+        /// <summary>Achievements not unlocked yet (total minus unlocked).</summary>
+        public int LockedCount => Math.Max(0, _totalAchievementCount - _unlockedCount);
 
         /// <summary>Unlocked achievements rarer than 10% of players.</summary>
         public int GoldTrophyCount
@@ -425,7 +501,7 @@ namespace PlayniteGameOverlay
         public int TotalAchievementCount
         {
             get => _totalAchievementCount;
-            set { _totalAchievementCount = value; OnPropertyChanged(); }
+            set { _totalAchievementCount = value; OnPropertyChanged(); OnPropertyChanged(nameof(LockedCount)); }
         }
 
 
@@ -1103,6 +1179,7 @@ namespace PlayniteGameOverlay
                     IsAchievementBrowserOpen = true;
             });
             CloseAchievementBrowserCommand = new RelayCommand(_ => IsAchievementBrowserOpen = false);
+            TogglePinCommand = new RelayCommand(param => TogglePin(param as AchievementData));
             SetAchievementFilterCommand = new RelayCommand(param =>
             {
                 if (param is string filter)
@@ -1263,6 +1340,14 @@ namespace PlayniteGameOverlay
 
                 foreach (var achievement in sorted)
                 {
+                    bool savedPin = PinSettings != null && PinSettings.IsAchievementPinned(GameId, achievement.Name);
+                    if (savedPin && achievement.IsUnlocked)
+                    {
+                        // Unlocked achievements are not pinned: drop a pin that was set before it unlocked.
+                        savedPin = false;
+                        try { PinSettings.SetAchievementPinned(GameId, achievement.Name, false); } catch { }
+                    }
+                    achievement.IsPinned = savedPin;
                     Achievements.Add(achievement);
                     if (achievement.IsUnlocked)
                     {
@@ -1295,6 +1380,7 @@ namespace PlayniteGameOverlay
                 UnlockProgress = totalAchievements > 0 ? (double)unlockedCount / totalAchievements : 0;
                 UnlockPercentText = $"Unlocked {unlockedCount}/{totalAchievements} Achievements";
                 ApplyAchievementFilter();
+                RefreshPanelAchievement();
             }
             else
             {
@@ -1312,6 +1398,7 @@ namespace PlayniteGameOverlay
                 BronzeTrophyCount = 0;
                 TotalAchievementCount = 0;
                 FilteredAchievements.Clear();
+                RefreshPanelAchievement();
             }
         }
 
@@ -1323,8 +1410,11 @@ namespace PlayniteGameOverlay
                 source = Achievements.Where(a => a.IsUnlocked);
             else if (AchievementFilter == "Locked")
                 source = Achievements.Where(a => !a.IsUnlocked);
+            else if (AchievementFilter == "Pinned")
+                source = Achievements.Where(a => a.IsPinned);
 
-            foreach (var a in source)
+            // Pinned achievements float to the top; OrderBy is stable so the existing order is kept inside each group.
+            foreach (var a in source.OrderByDescending(x => x.IsPinned))
                 FilteredAchievements.Add(a);
         }
 

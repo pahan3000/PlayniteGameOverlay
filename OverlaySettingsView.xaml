@@ -323,6 +323,7 @@
                     <ComboBoxItem Content="Steam" Tag="Steam"/>
                     <ComboBoxItem Content="Steam Dark" Tag="Steam Dark"/>
                     <ComboBoxItem Content="Windows 11" Tag="Windows 11"/>
+                    <ComboBoxItem Content="Follow Playnite" Tag="Follow Playnite"/>
                   </ComboBox>
                   <CheckBox Content="Glass effect" IsChecked="{Binding SettingsMenuGlass}" Margin="14,0,0,0" VerticalAlignment="Center" ToolTip="Glass effect for these settings menus (global and per-game)"/>
                 </StackPanel>
@@ -440,11 +441,19 @@
               </StackPanel>
             </DockPanel>
           </Border>
-          <Border Style="{StaticResource SettingRowLast}">
+          <Border Style="{StaticResource SettingRow}">
             <DockPanel>
               <StackPanel>
                 <CheckBox Content="Hide cursor on gamepad" IsChecked="{Binding HideCursorOnGamepad}" Margin="0"/>
                 <TextBlock Style="{StaticResource SettingNote}" Text="Hides the mouse pointer while you use a controller."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource SettingRowLast}">
+            <DockPanel>
+              <StackPanel>
+                <CheckBox Content="Block mouse while using controller (desktop mode)" IsChecked="{Binding BlockMouseWhileController}" Margin="0"/>
+                <TextBlock Style="{StaticResource SettingNote}" Text="Ignores the mouse in Playnite's desktop window while the controller is the active input, so a bumped mouse or touchpad cannot click or move focus. Shake the mouse or press a key to take over; the mouse also works again after 10 seconds without controller input."/>
               </StackPanel>
             </DockPanel>
           </Border>
@@ -1051,6 +1060,7 @@
                       <ComboBoxItem Content="Steam Dark"/>
                       <ComboBoxItem Content="Windows 11"/>
                       <ComboBoxItem Content="Dynamic (cover accent)"/>
+                      <ComboBoxItem Content="Follow Playnite"/>
                       <ComboBoxItem Content="Custom"/>
                     </ComboBox>
                   </Grid>

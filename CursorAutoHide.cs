@@ -92,6 +92,25 @@ namespace PlayniteGameOverlay
 
         private const int MoveThresholdPx = 2;
 
+        // The extension itself briefly warps the cursor (to right-click the selected game for the pad's
+        // context menu, then back). That is not the user moving the mouse and must not un-hide the cursor.
+        private static int _ignoreUntilTick;
+        private static bool _ignoreActive;
+
+        /// <summary>Cursor movement during the next <paramref name="milliseconds"/> does not count as mouse use.</summary>
+        public static void IgnoreMovementFor(int milliseconds)
+        {
+            _ignoreUntilTick = unchecked(Environment.TickCount + milliseconds);
+            _ignoreActive = true;
+        }
+
+        private static bool Ignoring()
+        {
+            if (!_ignoreActive) return false;
+            if (unchecked(Environment.TickCount - _ignoreUntilTick) >= 0) { _ignoreActive = false; return false; }
+            return true;
+        }
+
         public CursorAutoHide(Func<bool> isEnabled, int pollMs = 33)
         {
             _isEnabled = isEnabled ?? (() => true);
@@ -227,6 +246,12 @@ namespace PlayniteGameOverlay
             if (!_hidden) return;
 
             if (!GetCursorPos(out POINT p)) return;
+            if (Ignoring())
+            {
+                _lastX = p.X;
+                _lastY = p.Y;
+                return;
+            }
             if (_lastX == int.MinValue)
             {
                 _lastX = p.X;

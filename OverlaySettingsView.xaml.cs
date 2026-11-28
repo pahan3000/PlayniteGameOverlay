@@ -240,7 +240,15 @@ namespace PlayniteGameOverlay
                         string.Equals(e.PropertyName, nameof(OverlaySettings.BackdropDim), StringComparison.Ordinal) ||
                         string.Equals(e.PropertyName, nameof(OverlaySettings.UseCoverAccent), StringComparison.Ordinal))
                     {
-                        if ((s.UseWindowsAccent || s.UseCoverAccent) &&
+                        // "Follow Playnite" owns the accent and panel colors: editing either one makes it a custom look.
+                        if (s.FollowPlayniteTheme &&
+                            (string.Equals(e.PropertyName, nameof(OverlaySettings.AccentColor), StringComparison.Ordinal) ||
+                             string.Equals(e.PropertyName, nameof(OverlaySettings.PanelBackgroundColor), StringComparison.Ordinal)))
+                        {
+                            s.FollowPlayniteTheme = false;
+                        }
+
+                        if ((s.UseWindowsAccent || s.UseCoverAccent || s.FollowPlayniteTheme) &&
                             !string.Equals(e.PropertyName, nameof(OverlaySettings.AccentColor), StringComparison.Ordinal))
                         {
                             // Panel chrome edits keep the selected dynamic accent source.
@@ -267,7 +275,8 @@ namespace PlayniteGameOverlay
                 || name == nameof(OverlaySettings.PanelGlassStrength)
                 || name == nameof(OverlaySettings.BackdropDim)
                 || name == nameof(OverlaySettings.UseWindowsAccent)
-                || name == nameof(OverlaySettings.UseCoverAccent);
+                || name == nameof(OverlaySettings.UseCoverAccent)
+                || name == nameof(OverlaySettings.FollowPlayniteTheme);
         }
 
         private bool _applyingPreset;
@@ -298,11 +307,16 @@ namespace PlayniteGameOverlay
                    string.Equals(name, "Steam Dark", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "Windows 11", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "Dynamic (cover accent)", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "Follow Playnite", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "Custom", StringComparison.OrdinalIgnoreCase);
         }
 
         private bool BuiltInPresetMatches(OverlaySettings s, string name)
         {
+            if (string.Equals(name, "Follow Playnite", StringComparison.OrdinalIgnoreCase))
+                return s.FollowPlayniteTheme && !s.UseWindowsAccent && !s.UseCoverAccent && s.PanelGlassBorder;
+            // The fixed presets never match while "Follow Playnite" is active (same stored colors).
+            if (s.FollowPlayniteTheme) return false;
             if (string.Equals(name, "Windows 11", StringComparison.OrdinalIgnoreCase))
                 return s.UseWindowsAccent && s.PanelGlassBorder &&
                     (MatchesPanel(s, "#202020", 1.0, 8) || MatchesPanel(s, "#202020", 0.94, 8));
@@ -341,10 +355,11 @@ namespace PlayniteGameOverlay
                 !string.IsNullOrWhiteSpace(p.Name) && !IsReservedPresetName(p.Name) && p.Matches(s));
             if (saved != null) return saved.Name;
 
+            if (BuiltInPresetMatches(s, "Follow Playnite")) return "Follow Playnite";
             if (BuiltInPresetMatches(s, "Windows 11")) return "Windows 11";
             if (BuiltInPresetMatches(s, "Dynamic (cover accent)")) return "Dynamic (cover accent)";
             // Legacy: older installs without UseWindowsAccent still match Win11 by live accent hex.
-            if (!s.UseWindowsAccent && !s.UseCoverAccent && s.PanelGlassBorder &&
+            if (!s.FollowPlayniteTheme && !s.UseWindowsAccent && !s.UseCoverAccent && s.PanelGlassBorder &&
                 (Matches(s, OverlayTheme.WindowsAccentHex(), "#202020", 1.0, 8) ||
                  Matches(s, OverlayTheme.WindowsAccentHex(), "#202020", 0.94, 8)))
                 return "Windows 11";
@@ -703,10 +718,25 @@ namespace PlayniteGameOverlay
                 {
                     savedPreset.ApplyTo(s);
                 }
+                else if (string.Equals(name, "Follow Playnite", StringComparison.Ordinal))
+                {
+                    // Panel + accent colors are read live from Playnite's current theme (OverlayTheme.Compute);
+                    // these stored values are only the fallback if the theme exposes no matching colors.
+                    s.PanelGlassBorder = true;
+                    s.UseWindowsAccent = false;
+                    s.UseCoverAccent = false;
+                    s.FollowPlayniteTheme = true;
+                    s.AccentColor = "#66C0F4";
+                    s.PanelBackgroundColor = "#1A1D23";
+                    s.PanelOpacity = 1.0;
+                    s.PanelCornerRadius = 10;
+                    s.PanelGlassStrength = 0.5;
+                }
                 else if (string.Equals(name, "Windows 11", StringComparison.Ordinal))
                 {
                     // Dynamic Windows 11: live system accent + Win11 panel chrome
                     s.PanelGlassBorder = true;
+                    s.FollowPlayniteTheme = false;
                     s.UseWindowsAccent = true;
                     s.UseCoverAccent = false;
                     s.AccentColor = OverlayTheme.WindowsAccentHex();
@@ -718,6 +748,7 @@ namespace PlayniteGameOverlay
                 else if (string.Equals(name, "Dynamic (cover accent)", StringComparison.Ordinal))
                 {
                     s.PanelGlassBorder = true;
+                    s.FollowPlayniteTheme = false;
                     s.UseWindowsAccent = false;
                     s.UseCoverAccent = true;
                     s.AccentColor = "#66C0F4"; // fallback when the current game has no local cover
@@ -730,6 +761,7 @@ namespace PlayniteGameOverlay
                 {
                     s.PanelGlassBorder = true;
                     s.UseWindowsAccent = false;
+                    s.FollowPlayniteTheme = false;
                     s.UseCoverAccent = false;
                     s.AccentColor = "#66C0F4";
                     s.PanelBackgroundColor = "#16181D";
@@ -741,6 +773,7 @@ namespace PlayniteGameOverlay
                 {
                     s.PanelGlassBorder = true;
                     s.UseWindowsAccent = false;
+                    s.FollowPlayniteTheme = false;
                     s.UseCoverAccent = false;
                     s.AccentColor = "#66C0F4";
                     s.PanelBackgroundColor = "#1A1D23";
@@ -760,6 +793,7 @@ namespace PlayniteGameOverlay
             if (s == null) return;
             s.UseWindowsAccent = false;
             s.UseCoverAccent = false;
+            s.FollowPlayniteTheme = false;
             s.AccentColor = "#66C0F4";
             s.PanelBackgroundColor = "#1A1D23";
             s.PanelOpacity = 1.0;

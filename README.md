@@ -33,7 +33,7 @@ It also adds a set of quality-of-life tools to Playnite itself: faster game laun
 
 - **Open with keyboard or controller.** Default keyboard shortcut is **Alt + `** (backtick). Default controller shortcut is **View + Menu** (Back + Start), or switch it to the **Xbox / Guide** button, or disable it.
 - **Session panel** with playtime for this session and all-time playtime.
-- **Achievements panel** showing your unlock progress and the most recently earned achievement, with rarity tiers (Bronze / Silver / Gold) based on how many players have unlocked it. Reads from [PlayniteAchievements](https://github.com/justin-delano/PlayniteAchievements) (preferred) or SuccessStory, auto-detected. Choose a compact **Desktop** or larger **Console** card style. A full achievements window lists every achievement with icon, description, unlock date and rarity, filterable by All / Unlocked / Locked, with earned totals per tier.
+- **Achievements panel** showing your unlock progress and the most recently earned achievement, with rarity tiers (Bronze / Silver / Gold) based on how many players have unlocked it. Reads from [PlayniteAchievements](https://github.com/justin-delano/PlayniteAchievements) (preferred) or SuccessStory, auto-detected. Choose a compact **Desktop** or larger **Console** card style. A full achievements window lists every achievement with icon, description, unlock date and rarity, filterable by All / Unlocked / Locked, with earned totals per tier. **Pin** any achievement (mouse click on the pin badge, `P` on the keyboard, or X / Square on a controller): pinned achievements are kept per game, float to the top of the list, get their own **Pinned** filter, and the first pinned (still-locked) one replaces the recent-unlock card on the overlay.
 - **Sound panel** with volume slider, mute, and output-device switching. Control either **system volume** or **game-only audio volume**.
 - **FPS limiter panel** with one-click presets, a custom limit, and sync mode selection (Async, Front Edge, Back Edge, Scanline, Reflex), including scanline target and Reflex marker toggle. Works through RTSS. Needs the [FPS Limiter 3000](https://github.com/pahan3000/fps-limiter-3000) extension.
 - **Battery indicator** for laptops and handhelds.
@@ -49,7 +49,7 @@ It also adds a set of quality-of-life tools to Playnite itself: faster game laun
 - Optional glass effect with adjustable strength.
 - Adjustable dim level for the game behind the overlay.
 - Save your own named appearance presets and reuse them.
-- Separate theme for the settings windows themselves (Steam, Steam Dark, Windows 11).
+- Separate theme for the settings windows themselves (Follow Playnite (default), Steam, Steam Dark, Windows 11).
 
 ### Game control
 
