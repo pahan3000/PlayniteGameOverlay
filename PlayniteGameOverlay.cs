@@ -365,6 +365,7 @@ namespace PlayniteGameOverlay
         {
             logger.Info("Starting Overlay Extension...");
             UpdateChecker.StartAutoCheck(this, playniteAPI, logger); // update-checks
+            PowerPlans.RecoverAtStartup(GetPluginUserDataPath()); // power-plan
 
             DesktopControllerNav.Initialize(playniteAPI);
 
@@ -1387,6 +1388,7 @@ namespace PlayniteGameOverlay
             // Put everything we changed back before Playnite goes away.
             try { WindowHelper.StopBorderlessWatch(); } catch { }
             try { WindowHelper.RestoreFakeFullscreen(FakeFullscreenBackupPath()); } catch { }
+            try { PowerPlans.RestoreAfterGame(GetPluginUserDataPath()); } catch { } // power-plan
             try { _unmuteRetryTimer?.Stop(); } catch { }
             try { OverlayWindowViewModel.GameMuteApplied -= OnOverlayGameMuteApplied; } catch { }
             try { UnmuteGameIfMutedByOverlay("app stopping"); } catch { }
@@ -3142,6 +3144,8 @@ namespace PlayniteGameOverlay
                 SaveSettingsSafely(Settings);
             };
             panel.Children.Add(makeSection("Instant Play", "InstantPlayIcon", makeRow(instant)));
+            PowerPlans.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // power-plan
+            CpuAffinity.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // cpu-affinity
 
             if (games.Count == 1 && _completeUninstall != null && _completeUninstall.ShouldOfferButton(games[0]))
             {
@@ -3556,6 +3560,7 @@ namespace PlayniteGameOverlay
                     WindowHelper.ApplyFakeFullscreen(FakeFullscreenBackupPath());
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarting(playniteAPI, args?.Game);
+                PowerPlans.ApplyForGame(Settings, args?.Game, GetPluginUserDataPath()); // power-plan
 
                 // Windows reads the GPU preference when the program starts, so set it before launch.
                 if (args?.Game != null && IsGpuForced(args.Game.Id))
@@ -3591,6 +3596,7 @@ namespace PlayniteGameOverlay
                 int startedPid = args?.StartedProcessId ?? 0;
                 if (args?.Game != null && IsGpuForced(args.Game.Id))
                     ScheduleGpuPreferenceForRunningGame(startedPid, args.Game.Id);
+                CpuAffinity.ApplyToRunningGame(Settings, args?.Game, startedPid, FindRunningGameProcess); // cpu-affinity
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarted(args?.Game, startedPid);
                 // Never track Playnite itself as the "game" process
@@ -3802,6 +3808,7 @@ namespace PlayniteGameOverlay
                 // Order matters: clearing flags then Hide() used to skip SoftResume.
                 try { WindowHelper.StopBorderlessWatch(); } catch { }
                 try { WindowHelper.RestoreFakeFullscreen(FakeFullscreenBackupPath()); } catch { }
+                try { PowerPlans.RestoreAfterGame(GetPluginUserDataPath()); } catch { } // power-plan
                 try { UnmuteGameIfMutedByOverlay("game stopped"); } catch { }
                 // Defer until Playnite has cleared running/launching state for all games.
                 try { MarkLinkWorkDeferred(); } catch { }
@@ -9187,6 +9194,8 @@ namespace PlayniteGameOverlay
                 ControllerHotkeyMute = savedSettings.ControllerHotkeyMute;
                 HotkeysLayout_Load(savedSettings); // hotkeys-layout
                 UpdateChecks_Load(savedSettings); // update-checks
+                PowerPlan_Load(savedSettings); // power-plan
+                CpuAffinity_Load(savedSettings); // cpu-affinity
                 if (savedSettings.HotkeyGameSettings != null)
                     HotkeyGameSettings = savedSettings.HotkeyGameSettings;
                 if (savedSettings.HotkeyGlobalSettings != null)
@@ -9446,6 +9455,8 @@ namespace PlayniteGameOverlay
             _controllerHotkeyMuteBackup = ControllerHotkeyMute;
             HotkeysLayout_Backup(); // hotkeys-layout
             UpdateChecks_Backup(); // update-checks
+            PowerPlan_Backup(); // power-plan
+            CpuAffinity_Backup(); // cpu-affinity
             _volumeControlModeBackup = VolumeControlMode;
             _hotkeyGameSettingsBackup = HotkeyGameSettings;
             _hotkeyGlobalSettingsBackup = HotkeyGlobalSettings;
@@ -9557,6 +9568,8 @@ namespace PlayniteGameOverlay
             ControllerHotkeyMute = _controllerHotkeyMuteBackup;
             HotkeysLayout_Restore(); // hotkeys-layout
             UpdateChecks_Restore(); // update-checks
+            PowerPlan_Restore(); // power-plan
+            CpuAffinity_Restore(); // cpu-affinity
             VolumeControlMode = _volumeControlModeBackup;
             HotkeyGameSettings = _hotkeyGameSettingsBackup;
             HotkeyGlobalSettings = _hotkeyGlobalSettingsBackup;

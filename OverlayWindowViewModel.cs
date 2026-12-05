@@ -1654,6 +1654,8 @@ namespace PlayniteGameOverlay
             string exePath = GameExecutablePath;
             bool gameVolumeMode = UsePerGameVolume;
             int version = System.Threading.Interlocked.Increment(ref _audioRefreshVersion);
+            int muteVersion;
+            lock (_gameMuteLock) muteVersion = _gameMuteRequestVersion;
 
             if (!System.Threading.ThreadPool.QueueUserWorkItem(workerState =>
             {
@@ -1684,7 +1686,18 @@ namespace PlayniteGameOverlay
                     {
                         if (version != System.Threading.Interlocked.CompareExchange(ref _audioRefreshVersion, 0, 0))
                             return;
-                        IsGameMuted = gameSessionOk && gameMuted;
+                        // A read that started before (or while) the mute button was handled would put the
+                        // old state back and make the icon flip. Ignore its mute value in that case.
+                        bool muteBusy;
+                        lock (_gameMuteLock)
+                            muteBusy = _gameMuteWorkerRunning || _pendingGameMute.HasValue ||
+                                       muteVersion != _gameMuteRequestVersion ||
+                                       unchecked(Environment.TickCount - _lastGameMuteTick) < 1500;
+                        if (!muteBusy)
+                        {
+                            if (gameSessionOk) IsGameMuted = gameMuted;
+                            else if (processId <= 0) IsGameMuted = false;   // a failed lookup keeps the shown state
+                        }
                         if (volumeOk)
                         {
                             _volumeLevel = volume;
@@ -1824,6 +1837,9 @@ namespace PlayniteGameOverlay
         /// <summary>Raised (on a worker thread) after the overlay's mute button changed the game's audio session: pid, exe, muted.</summary>
         public static event System.Action<int, string, bool> GameMuteApplied;
 
+        // Tick of the last mute-button toggle / apply; audio refreshes started around it must not overwrite the icon.
+        private int _lastGameMuteTick = unchecked(Environment.TickCount - 100000);
+
         public void ToggleGameMute()
         {
             int processId = ProcessId;
@@ -1838,6 +1854,8 @@ namespace PlayniteGameOverlay
             lock (_gameMuteLock)
             {
                 target = !IsGameMuted;
+                try { Breadcrumb.Write("Mute toggle pressed -> " + (target ? "mute" : "unmute")); } catch { }
+                _lastGameMuteTick = Environment.TickCount;
                 // Update the icon immediately; only the game's audio session is touched.
                 IsGameMuted = target;
                 _pendingGameMute = target;
@@ -1885,6 +1903,7 @@ namespace PlayniteGameOverlay
                 }
 
                 bool success = GameAudioSession.TrySetMute(processId, exePath, target);
+                _lastGameMuteTick = Environment.TickCount;
                 if (success)
                 {
                     // Windows keeps an app's mute between launches: let the plugin remember it so the next launch resets it.
@@ -1892,6 +1911,7 @@ namespace PlayniteGameOverlay
                 }
                 string error = success ? "" :
                     (GameAudioSession.LastError ?? "Could not change game mute state");
+                if (!success) { try { Breadcrumb.Write("Game mute failed (pid=" + processId + "): " + error); } catch { } }
                 var dispatcher = System.Windows.Application.Current?.Dispatcher;
                 if (dispatcher == null)
                     continue;

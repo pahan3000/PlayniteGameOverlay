@@ -822,8 +822,11 @@ namespace PlayniteGameOverlay
                 }
                 exclusive = WindowHelper.IsFullscreenGameNeedingFallback(detectHwnd);
             }
+            // Games that must not be suspended are minimized like exclusive-fullscreen games instead.
+            bool minimizeInstead = UnrealPause.ShouldMinimizeInstead(Settings, ViewModel); // unreal-pause
+            if (!wasOpen && minimizeInstead) exclusive = true; // unreal-pause
             _exclusiveMode = exclusive;
-            Breadcrumb.Write("ShowOverlay exclusive=" + exclusive + " wasOpen=" + wasOpen);
+            Breadcrumb.Write("ShowOverlay exclusive=" + exclusive + " wasOpen=" + wasOpen + " minimizeInstead=" + minimizeInstead);
 
             ApplyTheme(Settings);
             _overlayShownUtc = DateTime.UtcNow;
@@ -859,6 +862,18 @@ namespace PlayniteGameOverlay
 
             IntPtr gameHwnd = WindowHelper.FindMainWindow(gamePid);
             bool pauseGame = Settings?.PauseGameWhileOverlayOpen ?? false;
+
+            // The tracked PID is often a launcher/stub that only spawned the real game (Unreal
+            // Binaries\Win64\*-Shipping.exe etc.). Freezing the stub leaves the game running and
+            // reading the controller too. Freeze the process that owns the game window instead.
+            int pausePid = gamePid;
+            try
+            {
+                int owner = WindowHelper.GetWindowOwnerPid(gameHwnd);
+                if (owner > 0 && owner != gamePid && WindowHelper.IsRestorableGameProcess(owner))
+                    pausePid = owner;
+            }
+            catch { }
 
             // Show overlay first, then optional soft-pause (main PID only — no child suspend).
             Dispatcher.Invoke(() =>
@@ -914,13 +929,14 @@ namespace PlayniteGameOverlay
                 // Optional soft-pause. The game is only frozen once the overlay really is the
                 // foreground window (see ScheduleSoftPause); otherwise the game would freeze on
                 // screen with the overlay hidden behind it.
-                bool softPause = gamePid > 0 && pauseGame && !WindowHelper.IsSoftPauseUnsafe(gamePid);
+                bool softPause = pausePid > 0 && pauseGame && !WindowHelper.IsSoftPauseUnsafe(pausePid);
                 if (softPause)
-                    ScheduleSoftPause(gamePid, overlayHwnd, exclusive, gameHwnd);
+                    ScheduleSoftPause(pausePid, overlayHwnd, exclusive, gameHwnd);
 
-                _olog.Info($"ShowOverlay: pid={gamePid}, pauseSetting={pauseGame}, softPauseScheduled={softPause}, " +
+                _olog.Info($"ShowOverlay: pid={gamePid}, pausePid={pausePid}, pauseSetting={pauseGame}, softPauseScheduled={softPause}, " +
                            $"overlayShown={WindowHelper.IsWindowShownAndRestored(overlayHwnd)}, " +
                            $"overlayIsForeground={WindowHelper.IsOwnProcessForeground()}");
+                try { Breadcrumb.Write($"ShowOverlay pause: pid={gamePid} pausePid={pausePid} suspendSetting={pauseGame} softPause={softPause} overlayForeground={WindowHelper.IsOwnProcessForeground()}"); } catch { }
 
                 // Only fight shell minimize when the game is not going to be soft-paused
                 // In exclusive mode the game minimizes itself on focus loss; restoring it here would
@@ -1061,6 +1077,7 @@ namespace PlayniteGameOverlay
                     {
                         t.Stop(); _softPauseTimer = null;
                         _olog.Info($"SoftPause NOT applied: overlay never became foreground (shown={shown}, foreground={WindowHelper.DescribeForeground()}). Game keeps running.");
+                        try { Breadcrumb.Write($"SoftPause NOT applied: overlay never became foreground (shown={shown}, foreground={WindowHelper.DescribeForeground()})"); } catch { }
                     }
                 }
                 catch (Exception ex)

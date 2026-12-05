@@ -1,0 +1,148 @@
+--- a/OverlayWindow.xaml.cs
++++ b/OverlayWindow.xaml.cs
+@@ -860,6 +860,18 @@
+             IntPtr gameHwnd = WindowHelper.FindMainWindow(gamePid);
+             bool pauseGame = Settings?.PauseGameWhileOverlayOpen ?? false;
+ 
++            // The tracked PID is often a launcher/stub that only spawned the real game (Unreal
++            // Binaries\Win64\*-Shipping.exe etc.). Freezing the stub leaves the game running and
++            // reading the controller too. Freeze the process that owns the game window instead.
++            int pausePid = gamePid;
++            try
++            {
++                int owner = WindowHelper.GetWindowOwnerPid(gameHwnd);
++                if (owner > 0 && owner != gamePid && WindowHelper.IsRestorableGameProcess(owner))
++                    pausePid = owner;
++            }
++            catch { }
++
+             // Show overlay first, then optional soft-pause (main PID only — no child suspend).
+             Dispatcher.Invoke(() =>
+             {
+@@ -914,11 +926,11 @@
+                 // Optional soft-pause. The game is only frozen once the overlay really is the
+                 // foreground window (see ScheduleSoftPause); otherwise the game would freeze on
+                 // screen with the overlay hidden behind it.
+-                bool softPause = gamePid > 0 && pauseGame && !WindowHelper.IsSoftPauseUnsafe(gamePid);
++                bool softPause = pausePid > 0 && pauseGame && !WindowHelper.IsSoftPauseUnsafe(pausePid);
+                 if (softPause)
+-                    ScheduleSoftPause(gamePid, overlayHwnd, exclusive, gameHwnd);
++                    ScheduleSoftPause(pausePid, overlayHwnd, exclusive, gameHwnd);
+ 
+-                _olog.Info($"ShowOverlay: pid={gamePid}, pauseSetting={pauseGame}, softPauseScheduled={softPause}, " +
++                _olog.Info($"ShowOverlay: pid={gamePid}, pausePid={pausePid}, pauseSetting={pauseGame}, softPauseScheduled={softPause}, " +
+                            $"overlayShown={WindowHelper.IsWindowShownAndRestored(overlayHwnd)}, " +
+                            $"overlayIsForeground={WindowHelper.IsOwnProcessForeground()}");
+ 
+--- a/WindowHelper.cs
++++ b/WindowHelper.cs
+@@ -965,14 +965,14 @@
+                     // Unreal Engine games crash after NtSuspend/Resume: never freeze them.
+                     string path = null;
+                     try { path = p.MainModule?.FileName; } catch { }
+-                    if (LooksLikeUnrealEngine(path, p.ProcessName))
++                    if (!UnrealPause.Allowed && LooksLikeUnrealEngine(path, p.ProcessName)) // unreal-pause
+                     {
+                         _wlog.Info($"SoftPause skipped for '{p.ProcessName}': Unreal Engine game.");
+                         return true;
+                     }
+ 
+                     // Easy Anti-Cheat games: a frozen client misses heartbeats and can be kicked.
+-                    if (LooksLikeEasyAntiCheat(path))
++                    if (!UnrealPause.Allowed && LooksLikeEasyAntiCheat(path)) // unreal-pause
+                     {
+                         _wlog.Info($"SoftPause skipped for '{p.ProcessName}': Easy Anti-Cheat game.");
+                         return true;
+--- a/PlayniteGameOverlay.cs
++++ b/PlayniteGameOverlay.cs
+@@ -9195,6 +9195,7 @@
+                 UpdateChecks_Load(savedSettings); // update-checks
+                 PowerPlan_Load(savedSettings); // power-plan
+                 CpuAffinity_Load(savedSettings); // cpu-affinity
++                UnrealPause_Load(savedSettings); // unreal-pause
+                 if (savedSettings.HotkeyGameSettings != null)
+                     HotkeyGameSettings = savedSettings.HotkeyGameSettings;
+                 if (savedSettings.HotkeyGlobalSettings != null)
+@@ -9456,6 +9457,7 @@
+             UpdateChecks_Backup(); // update-checks
+             PowerPlan_Backup(); // power-plan
+             CpuAffinity_Backup(); // cpu-affinity
++            UnrealPause_Backup(); // unreal-pause
+             _volumeControlModeBackup = VolumeControlMode;
+             _hotkeyGameSettingsBackup = HotkeyGameSettings;
+             _hotkeyGlobalSettingsBackup = HotkeyGlobalSettings;
+@@ -9569,6 +9571,7 @@
+             UpdateChecks_Restore(); // update-checks
+             PowerPlan_Restore(); // power-plan
+             CpuAffinity_Restore(); // cpu-affinity
++            UnrealPause_Restore(); // unreal-pause
+             VolumeControlMode = _volumeControlModeBackup;
+             HotkeyGameSettings = _hotkeyGameSettingsBackup;
+             HotkeyGlobalSettings = _hotkeyGlobalSettingsBackup;
+--- a/OverlaySettingsView.xaml
++++ b/OverlaySettingsView.xaml
+@@ -334,7 +334,9 @@
+             <DockPanel>
+               <StackPanel>
+                 <CheckBox Content="Suspend game while overlay open" IsChecked="{Binding PauseGameWhileOverlayOpen}" Margin="0"/>
+-                <TextBlock Style="{StaticResource SettingNote}" Text="Suspends the game process while the overlay is open. Unreal Engine and Easy Anti-Cheat games are never suspended."/>
++                <TextBlock Style="{StaticResource SettingNote}" Text="Suspends the game process while the overlay is open, so the game stops reading your controller. Unreal Engine and Easy Anti-Cheat games are skipped unless the option below is on."/>
++                <CheckBox Content="Also suspend Unreal Engine and Easy Anti-Cheat games" IsChecked="{Binding PauseUnrealAndEacGames}" IsEnabled="{Binding PauseGameWhileOverlayOpen}" Margin="0,10,0,0"/>
++                <TextBlock Style="{StaticResource SettingNote}" Text="Without this, those games keep running and still receive controller input while the overlay is open. Some may crash when they resume, and online games can be kicked."/>
+               </StackPanel>
+             </DockPanel>
+           </Border>
+--- a/PlayniteGameOverlay.csproj
++++ b/PlayniteGameOverlay.csproj
+@@ -274,6 +274,7 @@
+     <Compile Include="UpdateChecker.cs" />
+     <Compile Include="PowerPlan.cs" />
+     <Compile Include="CpuAffinity.cs" />
++    <Compile Include="UnrealPause.cs" />
+     <Compile Include="SonyHidGuidePoller.cs" />
+     <Compile Include="DesktopControllerNav.cs" />
+     <Compile Include="CursorAutoHide.cs" />
+--- /dev/null
++++ b/UnrealPause.cs
+@@ -0,0 +1,41 @@
++using System;
++
++namespace PlayniteGameOverlay
++{
++    // Unreal-Pause: opt-in switch that lets "Suspend game while overlay open" also freeze
++    // Unreal Engine and Easy Anti-Cheat games (normally exempt because some crash or get kicked).
++    // Hooks in the main files are marked "// unreal-pause".
++
++    public static class UnrealPause
++    {
++        /// <summary>Read by WindowHelper.IsSoftPauseUnsafe. Kept in sync by the setting below.</summary>
++        public static volatile bool Allowed;
++    }
++
++    public partial class OverlaySettings
++    {
++        private bool _pauseUnrealAndEacGames;
++        private bool _pauseUnrealAndEacGamesBackup;
++
++        /// <summary>Also suspend Unreal Engine / Easy Anti-Cheat games while the overlay is open. Default OFF.</summary>
++        public bool PauseUnrealAndEacGames
++        {
++            get => _pauseUnrealAndEacGames;
++            set
++            {
++                SetValue(ref _pauseUnrealAndEacGames, value);
++                UnrealPause.Allowed = _pauseUnrealAndEacGames;
++            }
++        }
++
++        private void UnrealPause_Load(OverlaySettings saved)
++        {
++            if (saved == null) return;
++            PauseUnrealAndEacGames = saved.PauseUnrealAndEacGames;
++        }
++
++        private void UnrealPause_Backup() { _pauseUnrealAndEacGamesBackup = PauseUnrealAndEacGames; }
++
++        private void UnrealPause_Restore() { PauseUnrealAndEacGames = _pauseUnrealAndEacGamesBackup; }
++    }
++}

@@ -695,6 +695,13 @@ namespace PlayniteGameOverlay
             var set = new HashSet<int>();
             if (processId > 0) set.Add(processId);
 
+            // The tracked process is often a launcher stub; the audio session belongs to the game it spawned.
+            if (processId > 0)
+            {
+                try { foreach (int child in WindowHelper.GetProcessFamilyPids(processId)) set.Add(child); }
+                catch { }
+            }
+
             string name = null;
             try { if (processId > 0) name = Process.GetProcessById(processId).ProcessName; }
             catch { }

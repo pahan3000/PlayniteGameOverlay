@@ -334,7 +334,7 @@
             <DockPanel>
               <StackPanel>
                 <CheckBox Content="Suspend game while overlay open" IsChecked="{Binding PauseGameWhileOverlayOpen}" Margin="0"/>
-                <TextBlock Style="{StaticResource SettingNote}" Text="Suspends the game process while the overlay is open. Unreal Engine and Easy Anti-Cheat games are never suspended."/>
+                <TextBlock Style="{StaticResource SettingNote}" Text="Suspends the game process while the overlay is open. Unreal Engine and Easy Anti-Cheat games can&apos;t be suspended safely, so they are minimized instead."/>
               </StackPanel>
             </DockPanel>
           </Border>
@@ -1376,6 +1376,30 @@
           </StackPanel>
         </Expander.Header>
         <StackPanel Margin="0">
+          <Border Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <DockPanel>
+                <ComboBox x:Name="GlobalPowerPlanCombo" DockPanel.Dock="Right" Width="220" VerticalAlignment="Center"
+                          DisplayMemberPath="Name" SelectedValuePath="Id"
+                          Loaded="GlobalPowerPlanCombo_Loaded" SelectionChanged="GlobalPowerPlanCombo_SelectionChanged"/>
+                <TextBlock Text="Power plan while a game runs" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Switched when a game starts and put back when it closes. Each game can pick its own plan in its game settings."/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <CheckBox Content="Limit games to selected CPU cores" IsChecked="{Binding CpuAffinityEnabled}" Margin="0"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Applied to the game process a few seconds after it starts. At least one core stays selected. Games started as administrator may ignore it."/>
+              <StackPanel Margin="0,10,0,0" IsEnabled="{Binding CpuAffinityEnabled}">
+                <WrapPanel x:Name="CpuAffinityCores" Loaded="CpuAffinityCores_Loaded"/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                  <Button Content="All cores" Padding="10,4" Margin="0,0,8,0" Click="CpuAffinityAll_Click"/>
+                  <Button x:Name="CpuAffinityPhysicalButton" Content="Physical cores only" Padding="10,4" Click="CpuAffinityPhysical_Click"/>
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </Border>
           <Border Style="{StaticResource SettingRowLast}">
             <DockPanel>
               <StackPanel>

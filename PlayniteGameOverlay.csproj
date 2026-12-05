@@ -272,6 +272,9 @@
     <Compile Include="ControllerHotkeys.cs" />
     <Compile Include="HotkeysLayout.cs" />
     <Compile Include="UpdateChecker.cs" />
+    <Compile Include="PowerPlan.cs" />
+    <Compile Include="CpuAffinity.cs" />
+    <Compile Include="UnrealPause.cs" />
     <Compile Include="SonyHidGuidePoller.cs" />
     <Compile Include="DesktopControllerNav.cs" />
     <Compile Include="CursorAutoHide.cs" />

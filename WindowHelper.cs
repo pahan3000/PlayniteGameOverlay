@@ -968,6 +968,7 @@ namespace PlayniteGameOverlay
                     if (LooksLikeUnrealEngine(path, p.ProcessName))
                     {
                         _wlog.Info($"SoftPause skipped for '{p.ProcessName}': Unreal Engine game.");
+                        try { Breadcrumb.Write($"SoftPause skipped for '{p.ProcessName}': Unreal Engine game"); } catch { }
                         return true;
                     }
 
@@ -975,6 +976,7 @@ namespace PlayniteGameOverlay
                     if (LooksLikeEasyAntiCheat(path))
                     {
                         _wlog.Info($"SoftPause skipped for '{p.ProcessName}': Easy Anti-Cheat game.");
+                        try { Breadcrumb.Write($"SoftPause skipped for '{p.ProcessName}': Easy Anti-Cheat game"); } catch { }
                         return true;
                     }
                 }
@@ -2420,6 +2422,13 @@ namespace PlayniteGameOverlay
                 });
             }
             catch { return IntPtr.Zero; }
+        }
+
+        /// <summary>The process and everything it spawned (launcher stubs leave the real game as a child).</summary>
+        public static HashSet<int> GetProcessFamilyPids(int rootPid)
+        {
+            try { return CollectProcessFamily(rootPid); }
+            catch { return new HashSet<int> { rootPid }; }
         }
 
         private static HashSet<int> CollectProcessFamily(int rootPid)
