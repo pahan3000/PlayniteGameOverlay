@@ -15,12 +15,12 @@ It also adds a set of quality-of-life tools to Playnite itself: faster game laun
 
 <table>
   <tr>
-    <th width="50%">Achievements list</th>
-    <th width="50%">Achievements window</th>
+    <th width="50%">Desktop</th>
+    <th width="50%">Console</th>
   </tr>
   <tr valign="top">
-    <td><img width="100%" alt="Achievements list" src="screenshots/achievements.png" /></td>
-    <td><img width="100%" alt="Achievements window" src="screenshots/achievements-window.png" /></td>
+    <td><img width="100%" alt="Desktop achievements" src="screenshots/achievements.png" /></td>
+    <td><img width="100%" alt="Console achievements" src="screenshots/achievements-window.png" /></td>
   </tr>
 </table>
 
