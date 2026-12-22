@@ -9,14 +9,18 @@ It also adds a set of quality-of-life tools to Playnite itself: faster game laun
 
 ## Screenshots
 
+<p align="center">
+  <img width="80%" alt="In-game overlay" src="screenshots/overlay.png" />
+</p>
+
 <table>
   <tr>
-    <th width="50%">In-game overlay</th>
-    <th width="50%">Achievements</th>
+    <th width="50%">Achievements list</th>
+    <th width="50%">Achievements window</th>
   </tr>
-  <tr>
-    <td><img width="100%" alt="In-game overlay" src="screenshots/overlay.png" /></td>
+  <tr valign="top">
     <td><img width="100%" alt="Achievements list" src="screenshots/achievements.png" /></td>
+    <td><img width="100%" alt="Achievements window" src="screenshots/achievements-window.png" /></td>
   </tr>
 </table>
 
@@ -38,7 +42,6 @@ It also adds a set of quality-of-life tools to Playnite itself: faster game laun
 </table>
 
 </details>
-
 ---
 
 ## Features
