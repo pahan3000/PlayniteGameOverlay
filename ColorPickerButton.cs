@@ -25,6 +25,26 @@ namespace PlayniteGameOverlay
             set { SetValue(ColorHexProperty, value); }
         }
 
+        /// <summary>
+        /// What the swatch displays when the color really in use differs from the stored one
+        /// (e.g. taken from Playnite's theme). Never written back to ColorHex.
+        /// </summary>
+        public static readonly DependencyProperty ShownHexProperty = DependencyProperty.Register(
+            nameof(ShownHex), typeof(string), typeof(ColorPickerButton),
+            new FrameworkPropertyMetadata(null, OnShownHexChanged));
+
+        public string ShownHex
+        {
+            get { return (string)GetValue(ShownHexProperty); }
+            set { SetValue(ShownHexProperty, value); }
+        }
+
+        private static void OnShownHexChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var c = (ColorPickerButton)d;
+            if (!c._updating) c.LoadFromHex((e.NewValue as string) ?? c.ColorHex);
+        }
+
         private const double SvW = 200, SvH = 140, HueW = 200, HueH = 14;
 
         private readonly Border _swatch;
@@ -162,7 +182,7 @@ namespace PlayniteGameOverlay
         {
             var c = (ColorPickerButton)d;
             if (c._updating) return;
-            c.LoadFromHex(e.NewValue as string);
+            c.LoadFromHex(c.ShownHex ?? (e.NewValue as string));
         }
 
         private void LoadFromHex(string hex)

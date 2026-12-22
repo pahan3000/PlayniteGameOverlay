@@ -459,6 +459,7 @@ namespace PlayniteGameOverlay
                 if (_achievementStyle == normalized) return;
                 _achievementStyle = normalized;
                 OnPropertyChanged();
+                ApplyAchievementFilter();
             }
         }
 
@@ -1402,6 +1403,25 @@ namespace PlayniteGameOverlay
             }
         }
 
+        private static readonly string[] DeskSorts = { "Latest unlocked, then rarity", "Rarity", "Unlock time", "Name", "Default order" };
+        private int _deskSort;
+        private bool _deskDesc = true, _globalStats = true, _pinMode;
+        private string _search = "";
+        public bool ShowGlobalStats { get => _globalStats; set { _globalStats = value; OnPropertyChanged(); } }
+        public bool PinMode { get => _pinMode; set { _pinMode = value; OnPropertyChanged(); } }
+        public string AchievementSearch { get => _search; set { _search = value ?? ""; OnPropertyChanged(); ApplyAchievementFilter(); } }
+        public string SortLabel => DeskSorts[_deskSort] + "  ▾";
+        public string SortArrow => _deskDesc ? "↓" : "↑";
+        public string FilterLabel => (AchievementFilter == "All" ? "All Achievements" : AchievementFilter) + "  ▾";
+        public string DeskProgressText => Achievements.Count(a => a.IsUnlocked) + "/" + Achievements.Count + " achievements unlocked";
+        public double DeskFraction => Achievements.Count == 0 ? 0 : (double)Achievements.Count(a => a.IsUnlocked) / Achievements.Count;
+        public string DeskPercentText => "(" + Math.Round(DeskFraction * 100) + "%)";
+        public ICommand CycleSortCommand => new RelayCommand(_ => { _deskSort = (_deskSort + 1) % DeskSorts.Length; ApplyAchievementFilter(); });
+        public ICommand SortDirectionCommand => new RelayCommand(_ => { _deskDesc = !_deskDesc; ApplyAchievementFilter(); });
+        public ICommand CycleFilterCommand => new RelayCommand(_ =>
+            AchievementFilter = AchievementFilter == "All" ? "Unlocked" : AchievementFilter == "Unlocked" ? "Locked"
+                : AchievementFilter == "Locked" && Achievements.Any(a => a.IsPinned) ? "Pinned" : "All");
+
         private void ApplyAchievementFilter()
         {
             FilteredAchievements.Clear();
@@ -1413,9 +1433,31 @@ namespace PlayniteGameOverlay
             else if (AchievementFilter == "Pinned")
                 source = Achievements.Where(a => a.IsPinned);
 
-            // Pinned achievements float to the top; OrderBy is stable so the existing order is kept inside each group.
-            foreach (var a in source.OrderByDescending(x => x.IsPinned))
-                FilteredAchievements.Add(a);
+            foreach (var a in Achievements) a.SectionTitle = "";
+            if (AchievementStyle == "Desktop")
+            {
+                if (_search.Length > 0)
+                    source = source.Where(a => ((a.Name ?? "") + " " + a.Description).IndexOf(_search, StringComparison.OrdinalIgnoreCase) >= 0);
+                Func<AchievementData, IComparable> key = a =>
+                    _deskSort == 1 ? (IComparable)(a.GlobalPercent ?? 101) :
+                    _deskSort == 3 ? (IComparable)(a.Name ?? "") :
+                    _deskSort == 4 ? (IComparable)0 :
+                    (IComparable)(a.UnlockDate ?? DateTime.MinValue);
+                var sorted = _deskDesc ? source.OrderByDescending(key) : source.OrderBy(key);
+                if (_deskSort == 0) sorted = sorted.ThenByDescending(a => a.GlobalPercent ?? 0);
+                var list = sorted.OrderByDescending(a => a.IsUnlocked).ToList();
+                foreach (var group in list.GroupBy(a => a.IsUnlocked))
+                    group.First().SectionTitle = (group.Key ? "UNLOCKED" : "LOCKED") + " ACHIEVEMENTS (" + group.Count() + ")";
+                foreach (var a in list) FilteredAchievements.Add(a);
+            }
+            else
+            {
+                // Pinned achievements float to the top; OrderBy is stable so the existing order is kept inside each group.
+                foreach (var a in source.OrderByDescending(x => x.IsPinned))
+                    FilteredAchievements.Add(a);
+            }
+            foreach (var n in new[] { nameof(SortLabel), nameof(SortArrow), nameof(FilterLabel), nameof(DeskProgressText), nameof(DeskFraction), nameof(DeskPercentText) })
+                OnPropertyChanged(n);
         }
 
         /// <summary>
@@ -1534,9 +1576,22 @@ namespace PlayniteGameOverlay
         /// display refresh rates when SpecialK is selected or RTSS Scanline Sync is active
         /// (matches extension Latent Sync / Scanline FPS=Hz behavior).
         /// </summary>
+        // While the overlay pulls the limiter state, several setters (presets, refresh rates, backend, sync mode) each ask for a rebuild.
+        // Every rebuild destroys the preset buttons and the selected one fades in again from invisible, which is the flicker. Batch them into one.
+        private int _presetBatch;
+        private bool _presetBatchDirty;
+
+        public void BeginFpsBatch() { _presetBatch++; }
+
+        public void EndFpsBatch()
+        {
+            if (_presetBatch > 0) _presetBatch--;
+            if (_presetBatch == 0 && _presetBatchDirty) { _presetBatchDirty = false; RebuildPresetList(); }
+        }
+
         public void RebuildPresetList()
         {
-            FpsPresets.Clear();
+            if (_presetBatch > 0) { _presetBatchDirty = true; return; }
             IEnumerable<double> source;
             if (UseRefreshRatePresets)
             {
@@ -1549,7 +1604,18 @@ namespace PlayniteGameOverlay
                 source = _cachedFpsPresets ?? new List<double> { 30, 60, 120 };
             }
 
-            foreach (var p in source)
+            var values = source.ToList();
+            // Same buttons as before: keep them and only move the selection (no rebuild, so nothing blinks).
+            if (FpsPresets.Count == values.Count)
+            {
+                bool same = true;
+                for (int i = 0; i < values.Count; i++)
+                    if (Math.Abs(FpsPresets[i].Value - values[i]) > 0.0001) { same = false; break; }
+                if (same) { UpdateFpsPresetSelection(); return; }
+            }
+
+            FpsPresets.Clear();
+            foreach (var p in values)
                 FpsPresets.Add(new FpsPresetViewModel(
                     p, SelectedFpsLimit > 0 && Math.Abs(p - SelectedFpsLimit) < 0.01));
             OnPropertyChanged(nameof(FpsPresets));

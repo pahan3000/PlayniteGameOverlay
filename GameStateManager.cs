@@ -44,7 +44,7 @@ namespace PlayniteGameOverlay
             }
         }
 
-        public async void CloseGame(GameOverlayData gameData, CloseBehavior behavior = CloseBehavior.CloseAndEnd)
+        public async Task CloseGame(GameOverlayData gameData, CloseBehavior behavior = CloseBehavior.CloseAndEnd)
         {
             if (gameData == null)
                 return;

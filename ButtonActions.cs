@@ -86,7 +86,7 @@ namespace PlayniteGameOverlay
         /// so polling hotkey handlers (RTSS, OBS, Steam...) actually see it.
         /// Falls back to SendKeys if the string can't be parsed.
         /// </summary>
-        public static void ExecuteKbdShortcutWhenGameReady(string keystroke, int gamePid)
+        public static void ExecuteKbdShortcutWhenGameReady(string keystroke, int gamePid, bool gameWasFrozen = true)
         {
             if (string.IsNullOrWhiteSpace(keystroke)) return;
             var t = new System.Threading.Thread(() =>
@@ -95,18 +95,22 @@ namespace PlayniteGameOverlay
                 {
                     // 1) wait for game to be the foreground window (it was just unfrozen)
                     var sw = Stopwatch.StartNew();
-                    while (sw.ElapsedMilliseconds < 3000)
+                    while (sw.ElapsedMilliseconds < 400)
                     {
-                        if (gamePid <= 0) { System.Threading.Thread.Sleep(350); break; }
+                        if (gamePid <= 0) { System.Threading.Thread.Sleep(gameWasFrozen ? 250 : 40); break; }
                         IntPtr fg = GetForegroundWindow();
                         uint fgPid;
                         GetWindowThreadProcessId(fg, out fgPid);
-                        if (fg != IntPtr.Zero && IsSameProcessTree((int)fgPid, gamePid))
+                        // Any window but Playnite's own will do: with launcher-style games the focused process
+                        // often has another name than the tracked one, and waiting for a match cost 3 seconds.
+                        if (fg != IntPtr.Zero && (int)fgPid != Process.GetCurrentProcess().Id)
                         {
-                            System.Threading.Thread.Sleep(300); // let it wake / swap chain settle
+                            // A game that was frozen while the overlay was open needs a moment to wake before it reads keys;
+                            // one that kept running does not (the old fixed 300 ms was most of the button's delay).
+                            System.Threading.Thread.Sleep(gameWasFrozen ? 200 : 20);
                             break;
                         }
-                        System.Threading.Thread.Sleep(50);
+                        System.Threading.Thread.Sleep(10);
                     }
 
                     // 2) send keys
@@ -255,7 +259,7 @@ namespace PlayniteGameOverlay
             foreach (var k in keys)
             {
                 Key(k, false);
-                System.Threading.Thread.Sleep(90);   // hold long enough for polling hotkey handlers
+                System.Threading.Thread.Sleep(60);   // hold long enough for polling hotkey handlers
                 Key(k, true);
                 System.Threading.Thread.Sleep(15);
             }

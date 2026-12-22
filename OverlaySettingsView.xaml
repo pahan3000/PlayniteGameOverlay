@@ -338,6 +338,16 @@
               </StackPanel>
             </DockPanel>
           </Border>
+          <!-- pad-gate -->
+          <Border Style="{StaticResource SettingRow}">
+            <DockPanel>
+              <StackPanel>
+                <CheckBox Content="Block controller input to the game while the overlay is open" IsChecked="{Binding PadGateEnabled}" Margin="0"/>
+                <TextBlock Style="{StaticResource SettingNote}" Text="(experimental) While the overlay is open, the game sees an idle controller, so what you press to navigate the overlay is not also a press in the game. It works by putting a small pass-through XInput DLL into the game&apos;s folder before the game starts; it forwards everything to the real XInput except while the overlay is open. SDL-based games (many ports and emulators) are also started so they read the pad through XInput. Only games that read the pad through XInput are affected. A pad the game reads another way (for example a DualShock or DualSense read directly over HID) still reaches the game. Games with Easy Anti-Cheat or BattlEye are skipped. You can switch it off for a single game in that game&apos;s settings window (Controller)."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <!-- /pad-gate -->
           <!-- hotkeys-layout: the PrintScreen remap now lives under Hotkeys > Keyboard -->
           <Border Style="{StaticResource SettingRow}">
             <DockPanel>
@@ -449,6 +459,16 @@
               </StackPanel>
             </DockPanel>
           </Border>
+          <!-- pad-gate -->
+          <Border Style="{StaticResource SettingRow}">
+            <DockPanel>
+              <StackPanel>
+                <CheckBox Content="Disable rumble" IsChecked="{Binding PadGateDisableRumble}" IsEnabled="{Binding PadGateEnabled}" Margin="0"/>
+                <TextBlock Style="{StaticResource SettingNote}" Text="Useful for cheaper controllers."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <!-- /pad-gate -->
           <Border Style="{StaticResource SettingRowLast}">
             <DockPanel>
               <StackPanel>
@@ -1056,9 +1076,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="Overlay preset" VerticalAlignment="Center"/>
                     <ComboBox Grid.Column="1" x:Name="ThemePresetCombo" MinWidth="220" HorizontalAlignment="Left" SelectionChanged="ThemePresetCombo_SelectionChanged">
-                      <ComboBoxItem Content="Steam (default)"/>
-                      <ComboBoxItem Content="Steam Dark"/>
-                      <ComboBoxItem Content="Windows 11"/>
+                      <ComboBoxItem Content="Default"/>
                       <ComboBoxItem Content="Dynamic (cover accent)"/>
                       <ComboBoxItem Content="Follow Playnite"/>
                       <ComboBoxItem Content="Custom"/>
@@ -1095,7 +1113,7 @@
                     <ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
                   <TextBlock Text="Accent color" VerticalAlignment="Center"/>
-                  <local:ColorPickerButton Grid.Column="1" ColorHex="{Binding AccentColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                  <local:ColorPickerButton Tag="Accent" Grid.Column="1" ColorHex="{Binding AccentColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                 </Grid>
               </DockPanel>
             </Border>
@@ -1107,7 +1125,7 @@
                     <ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
                   <TextBlock Text="Panel color" VerticalAlignment="Center"/>
-                  <local:ColorPickerButton Grid.Column="1" ColorHex="{Binding PanelBackgroundColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                  <local:ColorPickerButton Tag="Panel" Grid.Column="1" ColorHex="{Binding PanelBackgroundColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                 </Grid>
               </DockPanel>
             </Border>
@@ -1376,6 +1394,25 @@
           </StackPanel>
         </Expander.Header>
         <StackPanel Margin="0">
+          <Border x:Name="GpuSettingsRow" Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <CheckBox Content="Run all games on the discrete GPU (high performance)" IsChecked="{Binding ForceDiscreteGpuAll}" Margin="0"/>
+              <DockPanel Margin="0,8,0,0">
+                <ComboBox DockPanel.Dock="Right" Width="260" VerticalAlignment="Center" SelectedIndex="{Binding GpuApplyMethod, Mode=TwoWay}">
+                  <ComboBoxItem Content="Windows settings + NVIDIA Control Panel"/>
+                  <ComboBoxItem Content="Windows graphics settings only"/>
+                  <ComboBoxItem Content="NVIDIA Control Panel only"/>
+                </ComboBox>
+                <TextBlock Text="Apply it through" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Windows settings = Windows Settings > System > Display > Graphics. NVIDIA Control Panel = the NVIDIA driver profile (some games only follow this one; it may need Playnite to run as administrator). Applied automatically to installed games and to new installs, and again when you save a change here. A single game can be switched back in its game settings."/>
+              <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="Apply to all installed games now" Padding="10,4" Margin="0,0,10,0" Click="GpuDefaultApply_Click"/>
+                <Button Content="Remove Windows entries for my games" Padding="10,4" Margin="0,0,10,0" Click="GpuDefaultClear_Click"/>
+                <TextBlock x:Name="GpuDefaultStatus" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
           <Border Style="{StaticResource SettingRow}">
             <StackPanel>
               <DockPanel>
@@ -1402,9 +1439,10 @@
           </Border>
           <Border Style="{StaticResource SettingRowLast}">
             <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Open log folder" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Top" Click="OpenLogFolder_Click" ToolTip="Opens the folder with breadcrumbs.log, padgate.log and padgate-proxy.log"/>
               <StackPanel>
                 <CheckBox Content="Save activity log" IsChecked="{Binding EnableBreadcrumbLog}" Margin="0"/>
-                <TextBlock Style="{StaticResource SettingNote}" Text="Keeps a short log of what the overlay does. Helpful if Playnite crashes."/>
+                <TextBlock Style="{StaticResource SettingNote}" Text="Keeps a short log of what the overlay does. Helpful if Playnite crashes. The pad gate always writes its own logs (padgate.log from Playnite, padgate-proxy.log from inside the game) to the same folder."/>
               </StackPanel>
             </DockPanel>
           </Border>

@@ -285,6 +285,8 @@ namespace PlayniteGameOverlay
         /// <summary>
         /// Shared path for Playnite controller events and XInput fallback.
         /// </summary>
+        private bool _openFromKeyboard;
+
         private void HandleControllerShortcutToggle()
         {
             try
@@ -345,7 +347,9 @@ namespace PlayniteGameOverlay
                     }
 
                     // Original working open path: ShowGameOverlay -> OverlayWindow.ShowOverlay.
-                    try { cursorAutoHide?.ForceShow(); } catch { }
+                    // Opened with the pad: keep the pointer hidden (and so not warped into view). Only a keyboard opening shows it.
+                    UnrealPause.OpenedWithKeyboard = _openFromKeyboard;
+                    try { if (_openFromKeyboard) cursorAutoHide?.ForceShow(); else cursorAutoHide?.NotifyGamepadActivity(); } catch { }
                     ShowGameOverlay(runningGame);
                     _overlayOpenedUtc = DateTime.UtcNow;
                 }
@@ -365,7 +369,10 @@ namespace PlayniteGameOverlay
         {
             logger.Info("Starting Overlay Extension...");
             UpdateChecker.StartAutoCheck(this, playniteAPI, logger); // update-checks
+            PadGate.Start(() => overlayWindow != null && (overlayWindow.Active || overlayWindow.ClosingGame), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateBlockRumble, () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateRumbleInGame); // pad-gate (the per-game switch in the game's Controller section also takes effect at once for the running game)
             PowerPlans.RecoverAtStartup(GetPluginUserDataPath()); // power-plan
+            GpuDefault.Init(playniteAPI, GetPluginUserDataPath(), () => ReadGpuGames(), Settings); // gpu-default
+            GpuDefault.StartAuto(); // gpu-default: applies to new games automatically, no launch or button needed
 
             DesktopControllerNav.Initialize(playniteAPI);
 
@@ -750,6 +757,7 @@ namespace PlayniteGameOverlay
             catch { }
         }
 
+        private Guid _padGateGameId = Guid.Empty;   // the game being started / running, for the per-game Controller switch
         private string _lastPadRouteLog;
         // The dialog the pad last drove. After an alt-tab Windows can hand the focus to the library window while that
         // dialog is still open; the pad then silently drove the game list. See GetPadSettingsWindow.
@@ -802,6 +810,9 @@ namespace PlayniteGameOverlay
 
                 // Other Playnite Desktop windows (dialogs and menus-as-windows).
                 if (Settings != null && !Settings.EnableDesktopControllerNav) { LogPadRoute("skip: desktop controller nav disabled in settings"); return null; }
+                // Overlay on screen (also while Steam friends has the input): never pull a Playnite dialog forward,
+                // that puts Playnite on top of the game.
+                if (overlayWindow != null && overlayWindow.IsVisible) return null;
                 if (IsOverlayNavActive()) return null;
                 if (!DesktopControllerNav.IsPlayniteDesktopForeground())
                 {
@@ -1385,6 +1396,7 @@ namespace PlayniteGameOverlay
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
             Breadcrumb.Write("OnApplicationStopped begin");
+            PadGate.Stop(); // pad-gate
             // Put everything we changed back before Playnite goes away.
             try { WindowHelper.StopBorderlessWatch(); } catch { }
             try { WindowHelper.RestoreFakeFullscreen(FakeFullscreenBackupPath()); } catch { }
@@ -1726,6 +1738,14 @@ namespace PlayniteGameOverlay
 
         private bool OnKeyPressed(Keys key, bool altPressed)
         {
+            // Alt+Tab with the overlay open: swallowed here and replayed from the game (see HandleAltTab).
+            if (key == Keys.Tab && altPressed)
+            {
+                try { return overlayWindow?.HandleAltTab() ?? false; }
+                catch (Exception ex) { logger.Warn("Alt+Tab hand-off failed: " + ex.Message); }
+                return false;
+            }
+
             // Local Games Store: manual scan hotkey (user assigned; empty = none). Playnite must be in front,
             // so it never steals a key from a running game.
             if (Settings != null && !string.IsNullOrWhiteSpace(Settings.HotkeyScanLocalGames) &&
@@ -1791,7 +1811,7 @@ namespace PlayniteGameOverlay
                     // Same path as the Guide button.
                     DispatchHotkeyAction(() =>
                     {
-                        try { HandleControllerShortcutToggle(); }
+                        try { _openFromKeyboard = true; try { HandleControllerShortcutToggle(); } finally { _openFromKeyboard = false; } }
                         catch (Exception ex) { logger.Error($"Keyboard resume failed: {ex.Message}"); }
                     });
                     return true;
@@ -1828,7 +1848,7 @@ namespace PlayniteGameOverlay
                 // running/launching/parked game, and otherwise handles the overlay/game.
                 DispatchHotkeyAction(() =>
                 {
-                    try { HandleControllerShortcutToggle(); }
+                    try { _openFromKeyboard = true; try { HandleControllerShortcutToggle(); } finally { _openFromKeyboard = false; } }
                     catch (Exception ex) { logger.Error($"Keyboard overlay toggle failed: {ex.Message}"); }
                 });
                 return true;
@@ -3121,7 +3141,8 @@ namespace PlayniteGameOverlay
                 bool on = gpu.IsChecked == true;
                 foreach (var g in games) SetGpuForced(g, on);
             };
-            panel.Children.Add(makeSection("Graphics", "SpeedIconGeometry", makeRow(gpu)));
+            if (GpuHardware.HasIntegratedAndNvidia)   // only PCs with an integrated GPU AND an NVIDIA card have anything to choose
+                panel.Children.Add(makeSection("Graphics", "SpeedIconGeometry", makeRow(gpu)));
 
             var supported = games.Where(g => SteamInstantPlay.GetStore(g) != InstantStore.None).ToList();
             var instantGames = supported.Where(g => StoreInstantPlayEnabled(SteamInstantPlay.GetStore(g))).ToList();
@@ -3146,6 +3167,7 @@ namespace PlayniteGameOverlay
             panel.Children.Add(makeSection("Instant Play", "InstantPlayIcon", makeRow(instant)));
             PowerPlans.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // power-plan
             CpuAffinity.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // cpu-affinity
+            PadGate.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // pad-gate
 
             if (games.Count == 1 && _completeUninstall != null && _completeUninstall.ShouldOfferButton(games[0]))
             {
@@ -3262,6 +3284,8 @@ namespace PlayniteGameOverlay
                 };
             }
 
+            if (GpuHardware.HasIntegratedAndNvidia)
+            {
             yield return new GameMenuItem
             {
                 MenuSection = "Playnite Overlay 3000|Discrete GPU",
@@ -3285,6 +3309,7 @@ namespace PlayniteGameOverlay
                         playniteAPI.Dialogs.ShowMessage("Windows will choose the GPU again.", "Playnite Overlay 3000");
                     }
                 };
+            }
             }
 
             // --- Global Instant Play master switch ---
@@ -3425,7 +3450,7 @@ namespace PlayniteGameOverlay
 
         private bool IsGpuForced(Guid gameId)
         {
-            try { return ReadGpuGames().ContainsKey(gameId); }
+            try { return ReadGpuGames().ContainsKey(gameId) || GpuDefault.AppliesTo(Settings, gameId); } // gpu-default
             catch { return false; }
         }
 
@@ -3435,7 +3460,7 @@ namespace PlayniteGameOverlay
             {
                 if (string.IsNullOrWhiteSpace(exe)) return;
                 var map = ReadGpuGames();
-                if (!map.TryGetValue(gameId, out var list)) return; // no longer forced
+                if (!map.TryGetValue(gameId, out var list)) { GpuDefault.Track(exe); return; } // gpu-default: set by the "all games" switch
                 if (!list.Any(x => string.Equals(x, exe, StringComparison.OrdinalIgnoreCase)))
                 {
                     list.Add(exe);
@@ -3451,18 +3476,37 @@ namespace PlayniteGameOverlay
             var map = ReadGpuGames();
             if (on)
             {
+                try { if (Settings?.IsGpuOptedOut(game.Id) == true) { Settings.SetGpuOptOut(game.Id, false); SaveSettingsSafely(Settings); } } catch { } // gpu-default
                 if (!map.TryGetValue(game.Id, out var list)) { list = new List<string>(); map[game.Id] = list; }
                 string exe = ResolveGameExecutable(game, null);
                 if (exe != null)
                 {
                     if (!list.Any(x => string.Equals(x, exe, StringComparison.OrdinalIgnoreCase))) list.Add(exe);
-                    WindowHelper.SetHighPerformanceGpu(exe);
+                    GpuDefault.ApplyExe(exe, true); // gpu-default: Windows setting and/or NVIDIA driver profile, as chosen
                 }
+                GpuDefault.ApplyToInstallDirAsync(game, false); // gpu-default: launcher games start their exe later
             }
             else if (map.TryGetValue(game.Id, out var existing))
             {
                 foreach (var oldExe in existing) WindowHelper.ClearGpuPreference(oldExe);
+                NvDrs.Remove(existing); // gpu-default
                 map.Remove(game.Id);
+            }
+            // gpu-default: "off" for one game = let Windows / the driver decide again; with the "all games" switch on it is remembered as opt-out
+            if (!on)
+            {
+                try
+                {
+                    if (Settings?.ForceDiscreteGpuAll == true)
+                    {
+                        Settings.SetGpuOptOut(game.Id, true);
+                        SaveSettingsSafely(Settings);
+                    }
+                    string one = ResolveGameExecutable(game, null);
+                    if (one != null) { WindowHelper.ClearGpuPreference(one); NvDrs.Remove(new[] { one }); }
+                    GpuDefault.ClearInstallDir(game, new HashSet<string>(map.Values.SelectMany(l => l), StringComparer.OrdinalIgnoreCase));
+                }
+                catch { }
             }
             WriteGpuGames(map);
             Breadcrumb.Write("Discrete GPU " + (on ? "ON" : "OFF") + " for " + game.Name);
@@ -3522,11 +3566,11 @@ namespace PlayniteGameOverlay
                     if (self != null) exes.Add(self);
                     var hwnd = WindowHelper.FindMainWindow(startedPid);
                     var owner = WindowHelper.GetProcessExePath(WindowHelper.GetWindowOwnerPid(hwnd));
-                    if (owner != null) exes.Add(owner);
+                    if (owner != null) { exes.Add(owner); if (GpuDefault.UseNvidia) NvDrs.Enqueue(owner, true); } // gpu-default
                     foreach (var exe in exes)
                     {
                         RememberGpuExe(gameId, exe); // so "Stop forcing" can undo it later
-                        if (WindowHelper.SetHighPerformanceGpu(exe))
+                        if (GpuDefault.UseWindows && WindowHelper.SetHighPerformanceGpu(exe)) // gpu-default
                             Breadcrumb.Write("GPU preference set to High performance (applies next launch): " + exe);
                     }
                 }
@@ -3561,13 +3605,25 @@ namespace PlayniteGameOverlay
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarting(playniteAPI, args?.Game);
                 PowerPlans.ApplyForGame(Settings, args?.Game, GetPluginUserDataPath()); // power-plan
+                // A game whose Controller section (in its settings window) has the block switched off is left completely alone: no proxy DLLs, no SDL changes, and ones an earlier launch placed are removed.
+                _padGateGameId = args?.Game != null ? args.Game.Id : Guid.Empty;
+                bool noPadGate = args?.Game != null && Settings != null && Settings.IsPadGateOffFor(args.Game.Id);
+                if (noPadGate) { try { PadGate.Note("game starting: \"Block controller input\" is OFF for \"" + args.Game.Name + "\" in its Controller settings, so nothing is placed for it and the overlay does not gate its pad"); } catch { } }
+                PadGate.OnStarting(args?.Game != null ? ResolveGameExecutable(args.Game, args.SourceAction) : null, args?.Game != null ? (PadGateEmulatorDir(args.Game, args.SourceAction) ?? ExpandedInstallDir(args.Game)) : null, !noPadGate && Settings != null && Settings.PadGateEnabled, args?.Game?.Name, !noPadGate && Settings != null && Settings.PadGateEnabled,   // forces SDL games onto XInput whenever the gate is on
+                     !noPadGate && Settings != null && Settings.PadGateEnabled && Settings.PadGateRumbleInGame); // pad-gate
 
                 // Windows reads the GPU preference when the program starts, so set it before launch.
                 if (args?.Game != null && IsGpuForced(args.Game.Id))
                 {
                     string exe = ResolveGameExecutable(args?.Game, args?.SourceAction);
-                    if (exe != null && WindowHelper.SetHighPerformanceGpu(exe))
+                    if (exe != null && GpuDefault.ApplyExe(exe, true)) // gpu-default: Windows and/or NVIDIA driver profile, as chosen
                         Breadcrumb.Write("GPU preference set to High performance: " + exe);
+                    // gpu-default: launcher games (Steam, Epic, GOG...) start their exe later, so cover the install folder too
+                    bool explicitGame = ReadGpuGames().ContainsKey(args.Game.Id);
+                    if (exe != null && !explicitGame) GpuDefault.Track(exe);
+                    GpuDefault.ApplyToInstallDirAsync(args.Game, !explicitGame);
+                    GpuDefault.ApplyEmulators(args.Game, !explicitGame); // gpu-default: emulated games run on the emulator's exe
+                    NvDrs.FlushNow(); // gpu-default: NVIDIA driver profile (NVCP), in place before the game starts
                 }
             }
             catch (Exception ex)
@@ -3593,6 +3649,7 @@ namespace PlayniteGameOverlay
                 cachedActualGamePid = -1;
                 gameStarted = DateTime.Now;
                 StartUnfocusedTracking();
+                GameActivityBridge.Write(playniteAPI, args?.Game?.Id ?? Guid.Empty, 0);
                 int startedPid = args?.StartedProcessId ?? 0;
                 if (args?.Game != null && IsGpuForced(args.Game.Id))
                     ScheduleGpuPreferenceForRunningGame(startedPid, args.Game.Id);
@@ -3792,6 +3849,7 @@ namespace PlayniteGameOverlay
         public override void OnGameStopped(OnGameStoppedEventArgs args)
         {
             Breadcrumb.Write("OnGameStopped " + (args?.Game?.Name ?? "?"));
+            PadGate.GameIsGated = false; // pad-gate
             long ignoredLinkLaunchGuard;
             _linkLaunchGuards.TryRemove(args?.Game?.Id ?? Guid.Empty, out ignoredLinkLaunchGuard);
             try
@@ -3958,6 +4016,10 @@ namespace PlayniteGameOverlay
             // Suspended, unfocused and short-session time can overlap: never remove more than the session itself.
             if (sessionSec > 0 && deduct > (long)sessionSec)
                 deduct = (long)sessionSec;
+
+            // Same seconds for GameActivity's session log (session length unknown: nothing to report).
+            if (sessionSec > 0)
+                GameActivityBridge.Write(playniteAPI, game.Id, deduct);
 
             if (deduct <= 0)
                 return;
@@ -4622,6 +4684,34 @@ namespace PlayniteGameOverlay
         /// 1) Modern SQLite cache: ExtensionsData/{pluginId}/achievement_cache.db
         /// 2) Legacy per-game JSON: ExtensionsData/{pluginId}/achievement_cache/{gameId}.json
         /// </summary>
+        private Guid _paCacheGame;
+        private string _paCacheStamp;
+        private List<AchievementData> _paCache;
+
+        private static string AchievementDbStamp(string dbPath)
+        {
+            var stamp = "";
+            foreach (var suffix in new[] { "", "-wal" })
+            {
+                var file = new FileInfo(dbPath + suffix);
+                stamp += file.Exists ? file.LastWriteTimeUtc.Ticks + ":" + file.Length + ";" : "-;";
+            }
+            return stamp;
+        }
+
+        private static List<AchievementData> CopyAchievements(List<AchievementData> source)
+        {
+            return source.Select(a => new AchievementData
+            {
+                Name = a.Name,
+                Description = a.Description,
+                IsUnlocked = a.IsUnlocked,
+                UnlockDate = a.UnlockDate,
+                IconUrl = a.IconUrl,
+                GlobalPercent = a.GlobalPercent
+            }).ToList();
+        }
+
         private List<AchievementData> GetPlayniteAchievementsData(Game game)
         {
             var achievements = new List<AchievementData>();
@@ -4636,15 +4726,23 @@ namespace PlayniteGameOverlay
                 string snapshotDir = null;
                 try
                 {
+                    // Unchanged since the last read: no need to copy and reopen it on every overlay open.
+                    string stamp = AchievementDbStamp(dbPath);
+                    if (_paCache != null && _paCacheGame == game.Id && _paCacheStamp == stamp)
+                        return CopyAchievements(_paCache);
+
                     // Read a private copy so this extension never holds locks on, or shares SQLite
                     // state with, the live database PlayniteAchievements is using.
                     string readPath = dbPath;
                     try
                     {
                         Breadcrumb.Write("Reading PlayniteAchievements DB snapshot");
+                        Breadcrumb.Flush(); // on disk before the risky part, in case the process dies
                         snapshotDir = CopyAchievementDbSnapshot(dbPath);
                         if (snapshotDir != null)
                             readPath = Path.Combine(snapshotDir, "achievement_cache.db");
+                        Breadcrumb.Write("PlayniteAchievements DB snapshot copied, opening it");
+                        Breadcrumb.Flush();
                     }
                     catch { snapshotDir = null; }
 
@@ -4652,7 +4750,12 @@ namespace PlayniteGameOverlay
                         readPath, game.Id.ToString(), pluginDataRoot);
                     Breadcrumb.Write("PlayniteAchievements DB read done count=" + achievements.Count);
                     if (achievements.Count > 0)
+                    {
+                        _paCacheGame = game.Id;
+                        _paCacheStamp = stamp;
+                        _paCache = CopyAchievements(achievements);
                         return achievements;
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -5331,6 +5434,23 @@ namespace PlayniteGameOverlay
         {
             return g?.Links != null && g.Links.Any(l => l != null &&
                 string.Equals(CanonicalManagedLinkName(l.Name), CanonicalManagedLinkName(name), StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>For an emulated game the install folder is the ROM folder: the pad gate must go where the EMULATOR runs, so use the emulator's folder.</summary>
+        private string PadGateEmulatorDir(Game game, GameAction action)
+        {
+            try
+            {
+                if (game == null) return null;
+                if (action == null) action = game.GameActions?.FirstOrDefault(a => a != null && a.IsPlayAction);
+                if (action == null || action.Type != GameActionType.Emulator || action.EmulatorId == Guid.Empty) return null;
+                var emu = playniteAPI.Database.Emulators.Get(action.EmulatorId);
+                if (emu == null || string.IsNullOrWhiteSpace(emu.InstallDir)) return null;
+                string d = playniteAPI.ExpandGameVariables(game, emu.InstallDir);
+                if (!string.IsNullOrWhiteSpace(d) && !Path.IsPathRooted(d)) d = Path.Combine(playniteAPI.Paths.ApplicationPath, d);
+                return !string.IsNullOrWhiteSpace(d) && Directory.Exists(d) ? Path.GetFullPath(d) : null;
+            }
+            catch { return null; }
         }
 
         private string ExpandedInstallDir(Game g)
@@ -7406,9 +7526,12 @@ namespace PlayniteGameOverlay
         /// Global unlock percentage (0–100). Null when the source does not provide rarity.
         /// </summary>
         public double? GlobalPercent { get; set; }
+        public string SectionTitle { get; set; } = "";
+        public string SteamDateText => !IsUnlocked ? "" : UnlockDate.HasValue ? "Unlocked " + UnlockDate.Value.ToString("MMM d, yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) : "Unlocked";
+        public string PercentText => GlobalPercent.HasValue ? GlobalPercent.Value.ToString("0.#") + "%" : "";
 
         /// <summary>Opacity for list rows (locked achievements are dimmed).</summary>
-        public double DisplayOpacity => IsUnlocked ? 1.0 : 0.45;
+        public double DisplayOpacity => IsUnlocked ? 1.0 : 0.7;
 
         public string StatusText
         {
@@ -7894,8 +8017,8 @@ namespace PlayniteGameOverlay
                 string.Equals(value, "Desktop", StringComparison.OrdinalIgnoreCase) ? "Desktop" : "Console");
         }
 
-        private string _accentColor = "#66C0F4";
-        private string _panelBackgroundColor = "#1A1D23";
+        private string _accentColor = "#E6E6E6";
+        private string _panelBackgroundColor = "#121212";
         private double _panelOpacity = 1.0;
         private double _panelCornerRadius = 10;
         private bool _panelGlassBorder = true;   // frosted panels are on by default
@@ -7905,7 +8028,7 @@ namespace PlayniteGameOverlay
         /// <summary>When true, accent follows the live Windows accent color (Windows 11 preset).</summary>
         private bool _useWindowsAccent = false;
         /// <summary>When true, accent follows the current game's cover image.</summary>
-        private bool _useCoverAccent = true;
+        private bool _useCoverAccent = false;
         // Last Custom values so switching away from Custom and back restores them
         private string _customAccentColor = "#66C0F4";
         private string _customPanelBackgroundColor = "#1A1D23";
@@ -7915,7 +8038,7 @@ namespace PlayniteGameOverlay
         private double _customPanelGlassStrength = 0.5;
         private double _customBackdropDim = 0.15;
         private bool _customUseCoverAccent;
-        private bool _followPlayniteTheme;
+        private bool _followPlayniteTheme;   // the "Default" preset uses fixed colors
         private AspectRatio _aspectRatio = AspectRatio.Portrait;
 
         // Toggle properties for showing/hiding buttons
@@ -9196,6 +9319,8 @@ namespace PlayniteGameOverlay
                 UpdateChecks_Load(savedSettings); // update-checks
                 PowerPlan_Load(savedSettings); // power-plan
                 CpuAffinity_Load(savedSettings); // cpu-affinity
+                PadGate_Load(savedSettings); // pad-gate
+                GpuDefault_Load(savedSettings); // gpu-default
                 if (savedSettings.HotkeyGameSettings != null)
                     HotkeyGameSettings = savedSettings.HotkeyGameSettings;
                 if (savedSettings.HotkeyGlobalSettings != null)
@@ -9457,6 +9582,8 @@ namespace PlayniteGameOverlay
             UpdateChecks_Backup(); // update-checks
             PowerPlan_Backup(); // power-plan
             CpuAffinity_Backup(); // cpu-affinity
+            PadGate_Backup(); // pad-gate
+            GpuDefault_Backup(); // gpu-default
             _volumeControlModeBackup = VolumeControlMode;
             _hotkeyGameSettingsBackup = HotkeyGameSettings;
             _hotkeyGlobalSettingsBackup = HotkeyGlobalSettings;
@@ -9570,6 +9697,8 @@ namespace PlayniteGameOverlay
             UpdateChecks_Restore(); // update-checks
             PowerPlan_Restore(); // power-plan
             CpuAffinity_Restore(); // cpu-affinity
+            PadGate_Restore(); // pad-gate
+            GpuDefault_Restore(); // gpu-default
             VolumeControlMode = _volumeControlModeBackup;
             HotkeyGameSettings = _hotkeyGameSettingsBackup;
             HotkeyGlobalSettings = _hotkeyGlobalSettingsBackup;
@@ -9603,6 +9732,7 @@ namespace PlayniteGameOverlay
         {
             // Save settings to persistent storage
             plugin.SaveSettingsSafely(this);
+            GpuDefault.OnSettingsSaved(this); // gpu-default
             plugin.ReloadOverlay(this);
             // Exclusive Instant Play → no Steam action picker when the option is checked
             plugin.ApplySteamInstantPlayPolicy();

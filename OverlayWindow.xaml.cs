@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -49,6 +49,10 @@ namespace PlayniteGameOverlay
         /// </summary>
         public Action ForceCloseGame { get; set; }
 
+        /// <summary>True from the moment "Exit game" is pressed until the game is closed: the pad stays blocked from the game the whole time
+        /// (the press that chose Exit used to reach the game when the overlay hid first: the character jumped, then the game exited).</summary>
+        public volatile bool ClosingGame;
+
         public bool Active = false;
 
         /// <summary>The overlay was opened over a true exclusive-fullscreen game (see WindowHelper).</summary>
@@ -88,7 +92,8 @@ namespace PlayniteGameOverlay
 
             // Connect ViewModel events to handlers
             ViewModel.HideOverlayRequested += () => {
-                int pid = ViewModel.ProcessId;
+                // The game window can belong to another process than the one Playnite tracks.
+                int pid = WindowHelper.IsRestorableGameProcess(_gameWindowPid) ? _gameWindowPid : ViewModel.ProcessId;
                 try
                 {
                     if (WindowHelper.IsParked)
@@ -114,7 +119,7 @@ namespace PlayniteGameOverlay
                     }
                     catch { }
                 }
-                try { base.Hide(); } catch { }
+                try { HideWindow(); } catch { }
 
                 // Focus game only after overlay is gone. Use SafeRestoreAndFocus — never
                 // AttachThreadInput to a process that may still be waking from NtSuspend.
@@ -180,7 +185,7 @@ namespace PlayniteGameOverlay
 
                 _exclusiveMode = false;
                 WindowHelper.ReleaseMouseLock(nudgeCursor: false);
-                base.Hide();
+                HideWindow();
                 OnShowPlayniteRequested?.Invoke();
             };
             ViewModel.CloseGameRequested += async () => {
@@ -188,6 +193,14 @@ namespace PlayniteGameOverlay
                 // 1) Suspended CloseMainWindow freezes Playnite's UI thread.
                 // 2) Resume + immediate kill on DX12/UE5 often triggers "GPU Crash dump".
                 //    Give the GPU a short settle after NtResume before any close/kill.
+                // The overlay stays on screen (and the pad gate stays on) until the game is actually closed: hiding it first handed the game
+                // the focus and the still-held button, so the character jumped before the game exited.
+                if (ClosingGame) return;
+                ClosingGame = true;
+
+                // The game must not see the button that pressed Exit: wait (1.5 s at most) until the pad is let go.
+                for (int i = 0; i < 100 && AnyPadButtonDown(); i++)
+                    await System.Threading.Tasks.Task.Delay(15);
                 try
                 {
                     Active = false;
@@ -195,20 +208,12 @@ namespace PlayniteGameOverlay
                     try { WindowHelper.SoftResumeFromOverlay(); } catch { }
                     try { WindowHelper.ForceClearAllSuspendState(); } catch { }
                     try { WindowHelper.ReleaseMouseLock(nudgeCursor: false); } catch { }
-                    try
-                    {
-                        this.Topmost = false;
-                        base.Hide();
-                    }
-                    catch
-                    {
-                        try { base.Hide(); } catch { }
-                    }
                 }
                 catch { }
 
                 try { await System.Threading.Tasks.Task.Delay(400); } catch { }
-                CloseGame();
+                try { await CloseGame(); }
+                finally { ClosingGame = false; }
             };
             ViewModel.SuspendGameRequested += () => {
                 try
@@ -220,7 +225,7 @@ namespace PlayniteGameOverlay
                     PauseTimers();
                     WindowHelper.ReleaseMouseLock(nudgeCursor: false);
                     // Use base.Hide so custom Hide() does not ResumeAndRestore before we park
-                    base.Hide();
+                    HideWindow();
 
                     // Never park Playnite itself; SuspendAndMinimize also guards this
                     if (pid > 0 && !WindowHelper.IsProtectedProcess(pid))
@@ -371,7 +376,22 @@ namespace PlayniteGameOverlay
             });
         }
 
-        private void CloseGame()
+        [System.Runtime.InteropServices.DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
+        private static extern uint ReadPadState(uint userIndex, byte[] state);
+
+        private static bool AnyPadButtonDown()
+        {
+            try
+            {
+                var state = new byte[16];
+                for (uint i = 0; i < 4; i++)
+                    if (ReadPadState(i, state) == 0 && System.BitConverter.ToUInt16(state, 4) != 0) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private async System.Threading.Tasks.Task CloseGame()
         {
             // "Alt+F4 force-close" on: Exit Game kills the game the same way the hotkey does.
             if (Settings != null && Settings.EnableAltF4InstantClose && ForceCloseGame != null)
@@ -388,7 +408,7 @@ namespace PlayniteGameOverlay
                 }
             }
 
-            _gameStateManager.CloseGame(CreateGameOverlayDataFromViewModel());
+            await _gameStateManager.CloseGame(CreateGameOverlayDataFromViewModel());
             this.Hide();
         }
 
@@ -412,6 +432,7 @@ namespace PlayniteGameOverlay
             // Windows that already exist, so the new friends window can be recognised.
             var before = new System.Collections.Generic.HashSet<IntPtr>(WindowHelper.GetSteamWindows());
             InputPaused = true;            // controller / keys belong to the friends window now
+            _friendsOpened = true;
             StartTaskbarGuard();           // the taskbar must not pop up over the overlay
             WindowHelper.AllowForegroundHandoff();
             try
@@ -432,7 +453,7 @@ namespace PlayniteGameOverlay
             // make sure it really has the focus.
             int ticks = 0, focusTries = 0;
             IntPtr target = IntPtr.Zero;
-            var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
             watch.Tick += (s, e) =>
             {
                 ticks++;
@@ -493,9 +514,15 @@ namespace PlayniteGameOverlay
                 _taskbarGuard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
                 _taskbarGuard.Tick += (s, e) =>
                 {
-                    if (!IsVisible || !Active) { _taskbarGuard.Stop(); return; }
-                    WindowHelper.KeepOverlayAboveTaskbar(new WindowInteropHelper(this).Handle,
-                        InputPaused ? _friendsHwnd : IntPtr.Zero);
+                    // Not "!Active": the friends window takes the focus from the overlay on purpose, and the guard has to keep
+                    // that window above the overlay for as long as the overlay is open (it used to stop here, leaving the
+                    // friends list stuck behind the dimmed overlay).
+                    if (_stashed) return;
+                    if (!IsVisible || (!InputPaused && !Active)) { _taskbarGuard.Stop(); return; }   // only while the friends window is in front (or the overlay itself)
+                    // The friends window is lifted above the overlay for as long as it exists, not only while InputPaused is set: clicking or
+                    // moving the mouse re-activates the overlay (InputPaused goes false and the overlay returns to the top), which used to leave
+                    // the friends list stuck behind the dimmed overlay.
+                    WindowHelper.KeepOverlayAboveTaskbar(new WindowInteropHelper(this).Handle, _friendsHwnd);
                 };
                 _taskbarGuard.Start();
             }
@@ -517,54 +544,197 @@ namespace PlayniteGameOverlay
         private DateTime _shownUtc = DateTime.MinValue;
         private DispatcherTimer _altTabTimer;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetAsyncKeyState")]
+        private static extern short ReadKey(int key);
+
         protected override void OnDeactivated(EventArgs e)
         {
             base.OnDeactivated(e);
             try { ScheduleCloseWhenUserLeaves(); } catch { }
         }
 
+        private bool _friendsOpened;   // Steam friends / chat belong to this overlay until it closes
+        private bool _stashed;   // open, but invisible because the user is in another app
+        private int _gameWindowPid;   // owner of the game window, which can differ from the launcher Playnite tracks
+
         /// <summary>
-        /// Alt+Tab to another app: the overlay must not stay on top of it. Waits a moment (so focus changes
-        /// caused by the overlay itself, the game or Windows do not count), then closes and resumes the game.
+        /// Alt+Tab: the overlay belongs to the game. It turns invisible while another app is in front and comes
+        /// back with the game. Polled, because the Alt+Tab switcher itself takes the focus first.
         /// </summary>
         private void ScheduleCloseWhenUserLeaves()
         {
-            if (!Active || !IsVisible || InputPaused) return;
-            if ((DateTime.UtcNow - _shownUtc).TotalSeconds < 2.5) return;   // still opening / game stepping aside
-
-            _altTabTimer?.Stop();
-            _altTabTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
-            _altTabTimer.Tick += (s, e) =>
+            if (!Active || !IsVisible) return;
+            if (_altTabTimer == null)
             {
-                _altTabTimer.Stop();
-                try
-                {
-                    if (Active && IsVisible && !InputPaused && !IsActive &&
-                        WindowHelper.IsAnotherAppInForeground(new WindowInteropHelper(this).Handle, ViewModel?.ProcessId ?? 0))
-                        CloseBecauseUserLeft();
-                }
-                catch { }
-            };
+                _altTabTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _altTabTimer.Tick += (s, e) => { try { FollowForeground(); } catch { } };
+            }
             _altTabTimer.Start();
         }
 
-        private void CloseBecauseUserLeft()
+        private DateTime _altHeldUtc = DateTime.MinValue;
+
+        /// <summary>While hidden the overlay cannot be activated, so Windows never hands it the focus.</summary>
+        private void SetFocusable(bool allowed)
         {
-            Breadcrumb.Write("Overlay closed: switched to another app");
-            Active = false;
-            _exclusiveMode = false;
-            PauseTimers();
-            try { WindowHelper.ResumeGameProcess(); } catch { }   // no focus grab: the user is in another app
-            WindowHelper.ReleaseMouseLock(nudgeCursor: false);
-            try { this.Topmost = false; } catch { }
-            base.Hide();
+            const int GWL_EXSTYLE = -20, WS_EX_NOACTIVATE = 0x08000000;
+            IntPtr me = new WindowInteropHelper(this).Handle;
+            if (me == IntPtr.Zero) return;
+            int style = ReadWindowStyle(me, GWL_EXSTYLE);
+            WriteWindowStyle(me, GWL_EXSTYLE, allowed ? style & ~WS_EX_NOACTIVATE : style | WS_EX_NOACTIVATE);
+        }
+
+        private void Stash()
+        {
+            _stashed = true;
+            LeaveAltTabList();     // in case a style change put it back in the switcher
+            SetFocusable(false);
+            InputPaused = true;    // the pad must not drive an invisible overlay
+            Topmost = false;
+            Opacity = 0;           // fully transparent: clicks pass through
+            Breadcrumb.Write("Overlay hidden while another app is in front");
+        }
+
+        private bool _altTabReplayPending;
+        private DateTime _altTabReplayUtc = DateTime.MinValue;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "keybd_event")]
+        private static extern void SendKey(byte vk, byte scan, uint flags, UIntPtr extraInfo);
+
+        /// <summary>
+        /// Called from the keyboard hook on Alt+Tab. The overlay is not in the Alt+Tab list, so with it in front
+        /// Windows offers the game first and "switches" to the game itself. Focusing the game while the same Tab
+        /// is still being processed is too late for the switcher, so this Tab is swallowed: the game gets the
+        /// focus, and Alt+Tab is sent again once Windows has registered that. Returns true to swallow the key.
+        /// </summary>
+        public bool HandleAltTab()
+        {
+            if (_altTabReplayPending) return true;   // key repeat while waiting
+            if ((DateTime.UtcNow - _altTabReplayUtc).TotalMilliseconds < 250) return false;   // our own replayed Tab
+            if (!Active || !IsVisible || _stashed) return false;
+
+            IntPtr fg = WindowHelper.GetForegroundWindow();
+            WindowHelper.GetWindowThreadProcessId(fg, out uint fgPid);
+            if (fgPid != (uint)Process.GetCurrentProcess().Id) return false;
+
+            int pid = WindowHelper.IsRestorableGameProcess(_gameWindowPid) ? _gameWindowPid : ViewModel?.ProcessId ?? 0;
+            IntPtr game = pid > 0 ? WindowHelper.FindMainWindow(pid) : IntPtr.Zero;
+            Breadcrumb.Write("Alt+Tab with overlay in front: game pid=" + pid + " window found=" + (game != IntPtr.Zero));
+            if (game == IntPtr.Zero) return false;
+
+            _altTabReplayPending = true;
+            Stash();
+            bool focused = WindowHelper.SetForegroundWindow(game);
+            Breadcrumb.Write("Alt+Tab: game focused=" + focused);
+            ScheduleCloseWhenUserLeaves();
+
+            var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            delay.Tick += (s, e) =>
+            {
+                delay.Stop();
+                const byte VK_TAB = 0x09, VK_MENU = 0x12;
+                const uint KEYUP = 0x0002;
+                bool altStillDown = (ReadKey(VK_MENU) & 0x8000) != 0;
+                _altTabReplayUtc = DateTime.UtcNow;
+                _altHeldUtc = DateTime.UtcNow.AddMilliseconds(400);   // give the switch time before judging it
+                _altTabReplayPending = false;
+                if (!altStillDown) SendKey(VK_MENU, 0x38, 0, UIntPtr.Zero);   // quick tap: Alt is already up
+                SendKey(VK_TAB, 0x0F, 0, UIntPtr.Zero);
+                SendKey(VK_TAB, 0x0F, KEYUP, UIntPtr.Zero);
+                if (!altStillDown) SendKey(VK_MENU, 0x38, KEYUP, UIntPtr.Zero);
+                Breadcrumb.Write("Alt+Tab replayed, alt held=" + altStillDown);
+            };
+            delay.Start();
+            return true;
+        }
+
+        private void FollowForeground()
+        {
+            if (!Active || !IsVisible) { Unstash(); return; }
+            if (_altTabReplayPending) return;
+            // Get out of the way the moment Alt+Tab is pressed, so the switcher is never under the overlay.
+            bool alt = (ReadKey(0x12) & 0x8000) != 0;
+            if (alt && (_stashed || (ReadKey(0x09) & 0x8000) != 0))
+            {
+                _altHeldUtc = DateTime.UtcNow;
+                if (!_stashed) Stash();
+                return;
+            }
+            if ((DateTime.UtcNow - _altHeldUtc).TotalMilliseconds < 80) return;   // the switch is still happening
+            if ((DateTime.UtcNow - _shownUtc).TotalMilliseconds < 400) return;   // still opening
+
+            IntPtr me = new WindowInteropHelper(this).Handle;
+            IntPtr fg = WindowHelper.GetForegroundWindow();
+            if (fg == IntPtr.Zero) return;
+            WindowHelper.GetWindowThreadProcessId(fg, out uint fgPid);
+            var main = System.Windows.Application.Current?.MainWindow;
+            bool playnite = main != null && fg == new WindowInteropHelper(main).Handle;
+
+            if (!_stashed)
+            {
+                if (InputPaused) return;   // Steam friends has the input on purpose
+                // Also after a mouse click moved the focus to the overlay and back: that is not Alt+Tab.
+                if (_friendsOpened && WindowHelper.GetSteamWindows().Contains(fg)) return;
+                if (fgPid != (uint)_gameWindowPid && (playnite || WindowHelper.IsAnotherAppInForeground(me, ViewModel?.ProcessId ?? 0)))
+                {
+                    Stash();
+                }
+                return;
+            }
+
+            bool ownProcess = fgPid == (uint)Process.GetCurrentProcess().Id;
+            bool game = !ownProcess && (fgPid == (uint)(ViewModel?.ProcessId ?? 0) || fgPid == (uint)PadGate.RunningGamePid()
+                                         || fgPid == (uint)_gameWindowPid);
+            // Coming back from Alt+Tab means "play": close the overlay, so it can never be what you land on.
+            // Closing also restores a game that was minimized for the overlay and hands it the focus.
+            if (fg == me || game)
+            {
+                Breadcrumb.Write("Back from another app (" + (fg == me ? "overlay" : "game") + " had the focus): closing overlay");
+                Unstash();
+                ViewModel?.RequestHideOverlay();
+            }
+        }
+
+        private void Unstash()
+        {
+            _altTabTimer?.Stop();
+            _friendsOpened = false;
+            if (!_stashed) return;
+            _stashed = false;
+            SetFocusable(true);
+            InputPaused = false;
+            Opacity = 1;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+        private static extern int ReadWindowStyle(IntPtr hWnd, int index);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLong")]
+        private static extern int WriteWindowStyle(IntPtr hWnd, int index, int value);
+
+        /// <summary>A tool window is left out of Alt+Tab and the taskbar: the overlay is part of the game, not an app.</summary>
+        private void LeaveAltTabList()
+        {
+            const int GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
+            IntPtr me = new WindowInteropHelper(this).Handle;
+            if (me == IntPtr.Zero) return;
+            int style = ReadWindowStyle(me, GWL_EXSTYLE);
+            int wanted = (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+            if (wanted != style) WriteWindowStyle(me, GWL_EXSTYLE, wanted);
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            LeaveAltTabList();   // before the window is first shown
+            IsVisibleChanged += (s, a) => Dispatcher.BeginInvoke(new Action(() => { try { ScheduleCloseWhenUserLeaves(); } catch { } }), DispatcherPriority.ApplicationIdle);
         }
 
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
             // Back from the other window: the overlay is in charge again.
-            if (InputPaused)
+            if (InputPaused && !_stashed)
             {
                 InputPaused = false;
                 try { this.Topmost = true; } catch { }
@@ -590,8 +760,10 @@ namespace PlayniteGameOverlay
                         // game is running again and has the foreground. Sending immediately hit a
                         // frozen / unfocused game, so RTSS (and similar) never saw the hotkey.
                         int pid = ViewModel?.ProcessId ?? 0;
+                        bool wasFrozen = true;
+                        try { wasFrozen = WindowHelper.IsParked || WindowHelper.IsSoftPausedForOverlay || WindowHelper.IsAnyProcessFrozen; } catch { }
                         this.Hide();
-                        ButtonActions.ExecuteKbdShortcutWhenGameReady(btn.ShortcutCommand, pid);
+                        ButtonActions.ExecuteKbdShortcutWhenGameReady(btn.ShortcutCommand, pid, wasFrozen);
                         return;
                     }
             }
@@ -620,6 +792,14 @@ namespace PlayniteGameOverlay
         /// Prefer per-game profile when gameId is set so the overlay matches what RTSS applied.
         /// </summary>
         public void RefreshFpsFromLimiter(Playnite.SDK.IPlayniteAPI api, Guid? gameId = null)
+        {
+            var vm = ViewModel;
+            try { vm?.BeginFpsBatch(); } catch { }
+            try { RefreshFpsFromLimiterCore(api, gameId); }
+            finally { try { vm?.EndFpsBatch(); } catch { } }
+        }
+
+        private void RefreshFpsFromLimiterCore(Playnite.SDK.IPlayniteAPI api, Guid? gameId)
         {
             try
             {
@@ -739,6 +919,7 @@ namespace PlayniteGameOverlay
                 Resources["SurfaceBrush"] = OverlayTheme.CreateSurfaceBrush(t, t.Surface);
                 Resources["SurfaceHoverBrush"] = OverlayTheme.CreateSurfaceBrush(t, t.SurfaceHover);
                 Resources["SelectedSurfaceBrush"] = OverlayTheme.CreateSelectedBrush(t);
+                Resources["AchievementShineBrush"] = OverlayTheme.CreateAchievementShineBrush(t);
                 // "Active" state (e.g. the current FPS preset): accent glass pane, bright rim and soft glow.
                 Resources["SelectedAccentBrush"] = OverlayTheme.CreateAccentSelectedBrush(t);
                 Resources["SelectedAccentRimBrush"] = OverlayTheme.CreateAccentRimBrush(t);
@@ -767,18 +948,21 @@ namespace PlayniteGameOverlay
                     : OverlayTheme.CreatePanelBrush(t);
                 Func<byte, Color> whiteA = al => Color.FromArgb(al, 0xFF, 0xFF, 0xFF);
                 Color selectionWash = Color.FromArgb(t.Glass
-                    ? (byte)Math.Round(0x14 + 0x14 * t.GlassStrength)
-                    : (byte)0x22, 0xFF, 0xFF, 0xFF);
+                    ? (byte)Math.Round(0x0A + 0x0A * t.GlassStrength)
+                    : (byte)0x11, 0xFF, 0xFF, 0xFF);
                 // Rows: barely-there lift on glass (instead of a flat grey slab), the original greys otherwise.
                 Resources["AchievementItemBrush"] = FrozenBrush(t.Glass ? OverlayTheme.Blend(solidPanel, whiteA(glassAlpha(0x0D))) : t.Surface);
                 Resources["AchievementItemHoverBrush"] = FrozenBrush(t.Glass ? OverlayTheme.Blend(solidPanel, whiteA(glassAlpha(0x1A))) : t.SurfaceHover);
                 // Focus rims follow each panel preset with a neutral, contrast-aware treatment.
-                Resources["FocusRimBrush"] = OverlayTheme.CreateFocusRimBrush(t);
+                Resources["FocusRimBrush"] = Brushes.Transparent;
                 Resources["FocusRimThickness"] = new Thickness(t.Glass ? 1 : 2);
                 Resources["AchievementItemBorderBrush"] = FrozenBrush(t.Glass ? whiteA(glassAlpha(0x12)) : Color.FromArgb(0, 0, 0, 0));
                 // Selection is a neutral panel lift with the same contrast-aware rim as other controls.
                 Resources["AchievementSelectedBrush"] = FrozenBrush(OverlayTheme.Blend(solidPanel, selectionWash));
-                Resources["AchievementSelectedBorderBrush"] = OverlayTheme.CreateFocusRimBrush(t);
+                var softRim = OverlayTheme.CreateFocusRimBrush(t).Clone();
+                softRim.Opacity = 0.45;
+                softRim.Freeze();
+                Resources["AchievementSelectedBorderBrush"] = softRim;
                 // Achievement browser window chrome.
                 Resources["AchievementWindowBrush"] = t.Glass
                     ? OverlayTheme.CreatePanelBrush(t, true, 0xFF)
@@ -833,6 +1017,7 @@ namespace PlayniteGameOverlay
             _mouseAnchor = null;
             _lastPolledMouseScreen = null;
             _focusHiddenByMouse = false;
+            SetMouseBlocked(false);
             if (!exclusive)
                 ClearBackdropImage();
             if (exclusive)
@@ -861,7 +1046,7 @@ namespace PlayniteGameOverlay
             }
 
             IntPtr gameHwnd = WindowHelper.FindMainWindow(gamePid);
-            bool pauseGame = Settings?.PauseGameWhileOverlayOpen ?? false;
+            bool pauseGame = (Settings?.PauseGameWhileOverlayOpen ?? false) || (Settings?.PadGateEnabled == true && PadGate.GateFallbackNeeded); // pad-gate: a game the gate cannot block is paused instead
 
             // The tracked PID is often a launcher/stub that only spawned the real game (Unreal
             // Binaries\Win64\*-Shipping.exe etc.). Freezing the stub leaves the game running and
@@ -874,6 +1059,22 @@ namespace PlayniteGameOverlay
                     pausePid = owner;
             }
             catch { }
+            // pad-gate: the game could not be gated, so it is paused instead. Pause the real game process (found by its folder), not a launcher stub.
+            try
+            {
+                if (pauseGame && !PadGate.GameIsGated)
+                {
+                    int pgPid = PadGate.RunningGamePid();
+                    if (pgPid > 0 && pgPid != pausePid && WindowHelper.IsRestorableGameProcess(pgPid))
+                    {
+                        pausePid = pgPid;
+                        IntPtr h = WindowHelper.FindMainWindow(pgPid);
+                        if (h != IntPtr.Zero) gameHwnd = h;
+                    }
+                }
+            }
+            catch { }
+            _gameWindowPid = pausePid;
 
             // Show overlay first, then optional soft-pause (main PID only — no child suspend).
             Dispatcher.Invoke(() =>
@@ -922,7 +1123,11 @@ namespace PlayniteGameOverlay
                 }
                 ViewModel?.RefreshAudioState();
                 ViewModel?.RefreshAudioDevices();
-                RestoreLastFocus();
+                // Only a controller opening gets a highlighted button. Opened with the keyboard/mouse, nothing is highlighted until a key is pressed
+                // (the pad-use detection below restores focus on the first key), so "Show Playnite" no longer sits highlighted under the mouse.
+                long lastPad = System.Threading.Interlocked.Read(ref _lastPadInputTicks);
+                if (DateTime.UtcNow.Ticks - lastPad < TimeSpan.FromSeconds(2).Ticks) RestoreLastFocus();
+                else ParkMouseFocusOnSink();
 
                 WindowHelper.ReleaseMouseLock(nudgeCursor: true);
 
@@ -932,6 +1137,7 @@ namespace PlayniteGameOverlay
                 bool softPause = pausePid > 0 && pauseGame && !WindowHelper.IsSoftPauseUnsafe(pausePid);
                 if (softPause)
                     ScheduleSoftPause(pausePid, overlayHwnd, exclusive, gameHwnd);
+                try { PadGate.Note("overlay open: tracked pid " + gamePid + ", real game pid " + PadGate.RunningGamePid() + ", pause target pid " + pausePid + ", suspend setting " + pauseGame + " (user setting " + (Settings?.PauseGameWhileOverlayOpen ?? false) + ")" + ", gated " + PadGate.GameIsGated + ", SDL focus gate trusted " + PadGate.SdlFocusGateTrusted + ", unsafe to suspend " + (pausePid > 0 && WindowHelper.IsSoftPauseUnsafe(pausePid)) + ", exclusive/minimize mode " + exclusive + ", suspend scheduled " + softPause + ", overlay foreground " + WindowHelper.IsOwnProcessForeground()); } catch { } // pad-gate
 
                 _olog.Info($"ShowOverlay: pid={gamePid}, pausePid={pausePid}, pauseSetting={pauseGame}, softPauseScheduled={softPause}, " +
                            $"overlayShown={WindowHelper.IsWindowShownAndRestored(overlayHwnd)}, " +
@@ -947,6 +1153,14 @@ namespace PlayniteGameOverlay
                     var restoreTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
                     restoreTimer.Tick += (s, e) =>
                     {
+                        // Suspend can be pressed while this timer is still running: a late tick must not
+                        // touch the parked game's window (a frozen window never answers).
+                        if (!Active || WindowHelper.IsParked || WindowHelper.IsAnyProcessFrozen)
+                        {
+                            restoreTimer.Stop();
+                            return;
+                        }
+
                         attempts++;
                         try
                         {
@@ -1705,12 +1919,32 @@ namespace PlayniteGameOverlay
         }
 
 
+        /// <summary>
+        /// A hidden window keeps the last frame it drew and shows it again for a moment on the next Show().
+        /// So an open achievement list is closed, and that frame drawn, before the window goes away.
+        /// </summary>
+        private void HideWindow()
+        {
+            try
+            {
+                if (IsVisible && ViewModel != null && ViewModel.TryCloseAchievementBrowser())
+                {
+                    UpdateLayout();
+                    Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.Render);
+                    System.Threading.Thread.Sleep(50);   // let the render thread put it on screen
+                }
+            }
+            catch { }
+            base.Hide();
+        }
+
         public new void Hide()
         {
             // An exclusive-fullscreen game minimized itself when the overlay opened, so closing the
             // overlay has to bring it back (non-exclusive games are simply uncovered). Callers that
             // set Active=false first (park/suspend) own the game window and are left alone.
             Breadcrumb.Write("Hide overlay exclusive=" + _exclusiveMode);
+            Unstash();
             InputPaused = false;
             bool restoreExclusiveGame = _exclusiveMode && Active;
             _exclusiveMode = false;
@@ -1747,7 +1981,7 @@ namespace PlayniteGameOverlay
                     // Drop Topmost before hide — a hidden Topmost window can still
                     // steal / block activation of Playnite after the game exits.
                     try { this.Topmost = false; } catch { }
-                    base.Hide();
+                    HideWindow();
                 }
 
                 if (Dispatcher.CheckAccess())
@@ -1758,7 +1992,7 @@ namespace PlayniteGameOverlay
             catch
             {
                 try { this.Topmost = false; } catch { }
-                try { base.Hide(); } catch { }
+                try { HideWindow(); } catch { }
             }
         }
 
@@ -1924,7 +2158,7 @@ namespace PlayniteGameOverlay
 
         private void PollMouseHover()
         {
-            if (!Active || !IsVisible ||
+            if (!Active || !IsVisible || _mouseBlocked ||
                 (DateTime.UtcNow - _overlayShownUtc).TotalMilliseconds < 700 ||
                 (ViewModel != null && ViewModel.IsAchievementBrowserOpen))
                 return;
@@ -1966,6 +2200,49 @@ namespace PlayniteGameOverlay
         /// A non-forced "false" is ignored while a pad was used a moment ago; <paramref name="force"/> is for a
         /// deliberate mouse click, which always switches to mouse mode.
         /// </summary>
+        /// <summary>A left click on empty space (the dimmed background, not a button, list, slider or panel) closes the overlay like Escape does.</summary>
+        private void RootGrid_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            try
+            {
+                if (e.Handled || e.ChangedButton != MouseButton.Left) return;
+                DependencyObject d = e.OriginalSource as DependencyObject;
+                while (d != null && !ReferenceEquals(d, RootGrid))
+                {
+                    if (d is Control) return;                                   // buttons, lists, sliders, text boxes, scroll bars...
+                    var border = d as Border;
+                    if (border != null && border.Background != null) return;    // a panel
+                    var panel = d as Panel;
+                    var solid = panel != null ? panel.Background as SolidColorBrush : null;
+                    if (panel != null && panel.Background != null && (solid == null || solid.Color.A > 0)) return;
+                    d = (d is Visual || d is System.Windows.Media.Media3D.Visual3D) ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+                }
+                if (ViewModel != null && ViewModel.TryCloseAchievementBrowser()) { e.Handled = true; return; }
+                ViewModel?.RequestHideOverlay();
+                e.Handled = true;
+            }
+            catch { }
+        }
+
+        // While the controller is in use the mouse is shut out (no hover, no click, no cursor), so only one
+        // item can ever look selected. Moving the mouse after the pad has been idle brings it back.
+        private volatile bool _mouseBlocked;
+
+        private void SetMouseBlocked(bool blocked)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(() => SetMouseBlocked(blocked)));
+                return;
+            }
+            if (_mouseBlocked == blocked) return;
+            _mouseBlocked = blocked;
+            DesignCanvas.IsHitTestVisible = !blocked;
+            Cursor = blocked ? System.Windows.Input.Cursors.None : null;
+            ForceCursor = blocked;
+            if (blocked) _mouseHoverFocusTarget = null;
+        }
+
         public void NoteInputSource(bool gamepad, bool force = false)
         {
             try
@@ -1977,12 +2254,14 @@ namespace PlayniteGameOverlay
                 {
                     System.Threading.Interlocked.Exchange(ref _lastPadInputTicks, DateTime.UtcNow.Ticks);
                     _softMouseHits = 0;
+                    if (!_mouseBlocked) SetMouseBlocked(true);
                 }
                 else if (!force)
                 {
                     long last = System.Threading.Interlocked.Read(ref _lastPadInputTicks);
                     if (DateTime.UtcNow.Ticks - last < PadPriorityTicks) return;
                 }
+                if (!gamepad && _mouseBlocked) SetMouseBlocked(false);
 
                 bool sony = PadPrompts.SonyDetected;
                 if (vm.GamepadInputActive == gamepad && (!gamepad || vm.SonyPadDetected == sony)) return;
@@ -2108,6 +2387,13 @@ namespace PlayniteGameOverlay
         // A click gives a button focus again; forget the hidden state so the next real mouse movement hides it.
         private void OverlayWindow_PreviewMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
+            // A click while the pad is in use (or the one that wakes the mouse up) does nothing else.
+            if (_mouseBlocked)
+            {
+                e.Handled = true;
+                NoteInputSource(false);
+                return;
+            }
             NoteInputSource(false, force: true);
             _mouseAnchor = e.GetPosition(this);
             // Decide after the click has been processed: if it gave a real control focus, the sink is no
@@ -2492,6 +2778,7 @@ namespace PlayniteGameOverlay
 
         private void FocusFirstMainActionButton()
         {
+            if (_focusHiddenByMouse) return;   // opened with the mouse/keyboard: keep every button un-highlighted
             var button = FindFirstFocusableButton(MainActionsPanel);
             if (button != null)
                 button.Focus();
@@ -2584,23 +2871,10 @@ namespace PlayniteGameOverlay
             return false;
         }
 
-        private void GameVolumeSlider_GotFocus(object sender, RoutedEventArgs e)
-        {
-            if (VolumeSliderFocusBorder != null)
-            {
-                VolumeSliderFocusBorder.SetResourceReference(Border.BorderBrushProperty, "FocusRimBrush");
-                VolumeSliderFocusBorder.SetResourceReference(Border.BorderThicknessProperty, "FocusRimThickness");
-            }
-        }
+        // The slider's highlight is drawn in XAML (same fill and shape as the output device row).
+        private void GameVolumeSlider_GotFocus(object sender, RoutedEventArgs e) { }
 
-        private void GameVolumeSlider_LostFocus(object sender, RoutedEventArgs e)
-        {
-            if (VolumeSliderFocusBorder != null)
-            {
-                VolumeSliderFocusBorder.BorderBrush = Brushes.Transparent;
-                VolumeSliderFocusBorder.BorderThickness = new Thickness(2);
-            }
-        }
+        private void GameVolumeSlider_LostFocus(object sender, RoutedEventArgs e) { }
 
         /// <summary>
         /// Moves selection in the achievement ListBox by delta (-1 up, +1 down).

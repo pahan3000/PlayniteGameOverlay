@@ -322,6 +322,21 @@ namespace PlayniteGameOverlay
         /// Fill for the selected/focused item. On glass it is a neutral pane that is a little
         /// brighter at the top (like light catching the glass) instead of a flat slab.
         /// </summary>
+        // Achievement rows keep the diagonal fade (buttons use the even tone below).
+        public static Brush CreateAchievementShineBrush(OverlayThemeValues theme)
+        {
+            if (theme == null || !theme.Glass) return CreateSelectedBrush(theme);
+            var c = theme.SelectedSurface;
+            byte lift = ScaleAlpha(0x26, theme.GlassStrength);
+            byte falloff = ScaleAlpha(0x08, theme.GlassStrength);
+            var pane = new LinearGradientBrush(
+                Color.FromArgb((byte)Math.Min(255, c.A + lift), c.R, c.G, c.B),
+                Color.FromArgb((byte)Math.Max(0, c.A - falloff), c.R, c.G, c.B),
+                new Point(0, 0), new Point(1, 1));
+            pane.Freeze();
+            return pane;
+        }
+
         public static Brush CreateSelectedBrush(OverlayThemeValues theme)
         {
             if (theme == null) return new SolidColorBrush(Colors.Transparent);
@@ -332,13 +347,9 @@ namespace PlayniteGameOverlay
                 solid.Freeze();
                 return solid;
             }
-            // Diagonal (top-left lit -> bottom-right deeper) like the panel sheen, not a vertical "convex" fade.
-            byte lift = ScaleAlpha(0x26, theme.GlassStrength);
-            byte falloff = ScaleAlpha(0x08, theme.GlassStrength);
-            var pane = new LinearGradientBrush(
-                Color.FromArgb((byte)Math.Min(255, c.A + lift), c.R, c.G, c.B),
-                Color.FromArgb((byte)Math.Max(0, c.A - falloff), c.R, c.G, c.B),
-                new Point(0, 0), new Point(1, 1));
+            // One even tone across the whole item (no diagonal fade).
+            byte lift = ScaleAlpha(0x14, theme.GlassStrength);
+            var pane = new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, c.A + lift), c.R, c.G, c.B));
             pane.Freeze();
             return pane;
         }

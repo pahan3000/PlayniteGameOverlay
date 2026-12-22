@@ -1,0 +1,14 @@
+LIBRARY padgate
+EXPORTS
+    XInputEnable @92
+    XInputGetAudioDeviceIds @93
+    XInputGetBatteryInformation @94
+    XInputGetCapabilities @95
+    XInputGetDSoundAudioDeviceGuids @96
+    XInputGetKeystroke @97
+    XInputGetState @98
+    XInputSetState @99
+    XInputGetStateEx @100
+    XInputWaitForGuideButton @101
+    XInputCancelGuideButtonWait @102
+    XInputPowerOffController @103

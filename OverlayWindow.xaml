@@ -22,6 +22,22 @@
         Width="1600">
 
     <Window.Resources>
+        <LinearGradientBrush x:Key="TrophyGoldBrush" StartPoint="0.15,0" EndPoint="0.85,1">
+            <GradientStop Color="#FFFAD983" Offset="0"/>
+            <GradientStop Color="#FFE2B04A" Offset="0.5"/>
+            <GradientStop Color="#FFB07C28" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TrophySilverBrush" StartPoint="0.15,0" EndPoint="0.85,1">
+            <GradientStop Color="#FFEEF2F6" Offset="0"/>
+            <GradientStop Color="#FFB9C2CC" Offset="0.5"/>
+            <GradientStop Color="#FF8693A1" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="TrophyBronzeBrush" StartPoint="0.15,0" EndPoint="0.85,1">
+            <GradientStop Color="#FFEBA67C" Offset="0"/>
+            <GradientStop Color="#FFC9784F" Offset="0.5"/>
+            <GradientStop Color="#FF8C4C2B" Offset="1"/>
+        </LinearGradientBrush>
+        <local:SharpIconConverter x:Key="SharpIcon"/>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <!-- Theme (defaults = the original look). Replaced at runtime from the Appearance settings. -->
         <SolidColorBrush x:Key="AccentBrush" Color="#FF66C0F4"/>
@@ -32,10 +48,10 @@
         <SolidColorBrush x:Key="AchievementItemHoverBrush" Color="#FF2A2D35"/>
         <SolidColorBrush x:Key="AchievementItemBorderBrush" Color="#00000000"/>
         <!-- Hover/focus rim is assigned from the active panel appearance at runtime -->
-        <SolidColorBrush x:Key="FocusRimBrush" Color="#FFD6D9DE"/>
+        <SolidColorBrush x:Key="FocusRimBrush" Color="#00000000"/>
         <Thickness x:Key="FocusRimThickness">2</Thickness>
         <SolidColorBrush x:Key="AchievementSelectedBrush" Color="#FF2A2D35"/>
-        <SolidColorBrush x:Key="AchievementSelectedBorderBrush" Color="#FFD6D9DE"/>
+        <SolidColorBrush x:Key="AchievementSelectedBorderBrush" Color="#73D6D9DE"/>
         <SolidColorBrush x:Key="AchievementWindowBrush" Color="#FF16181D"/>
         <SolidColorBrush x:Key="AchievementWindowBorderBrush" Color="#FF2A2D35"/>
         <SolidColorBrush x:Key="AchievementHeaderBrush" Color="#FF1A1D23"/>
@@ -82,43 +98,51 @@
             <GradientStop Color="#1EC2603F" Offset="0.5"/>
             <GradientStop Color="#7AC2603F" Offset="1"/>
         </LinearGradientBrush>
-        <!-- Pin toggle on achievement rows: hidden until the row is hovered / selected, always shown when pinned -->
+        <!-- Pin toggle on achievement rows: hidden until the row is hovered / selected, always shown when pinned.
+             A tilted outline thumbtack; filled with the accent colour once pinned. -->
         <Style x:Key="PinButtonStyle" TargetType="Button">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="IsTabStop" Value="False"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Width" Value="26"/>
-            <Setter Property="Height" Value="26"/>
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="ClickMode" Value="Press"/>
             <Setter Property="ToolTip" Value="Pin / unpin  (P or X)"/>
             <Setter Property="Opacity" Value="0"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="PinBg" CornerRadius="13" Background="#CC101216" BorderBrush="#55FFFFFF" BorderThickness="1">
-                            <Path x:Name="PinPath" Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
-                                  Fill="#FFB4BAC0" Stretch="Uniform" Width="13" Height="13"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
+                        <Grid Background="Transparent">
+                            <Ellipse Fill="{TemplateBinding Background}"/>
+                            <Ellipse x:Name="PinHover" Fill="#26FFFFFF" Opacity="0"/>
+                            <Viewbox Width="18" Height="18">
+                                <Canvas Width="24" Height="24" RenderTransformOrigin="0.5,0.5">
+                                    <Canvas.RenderTransform>
+                                        <RotateTransform Angle="45"/>
+                                    </Canvas.RenderTransform>
+                                    <Path x:Name="PinBody" Stroke="#FFA9AFB5" Fill="Transparent" StrokeThickness="1.8" StrokeLineJoin="Round"
+                                          Data="M 9,10.76 A 2,2 0 0 1 7.89,12.55 L 6.11,13.45 A 2,2 0 0 0 5,15.24 V 16 A 1,1 0 0 0 6,17 H 18 A 1,1 0 0 0 19,16 V 15.24 A 2,2 0 0 0 17.89,13.45 L 16.11,12.55 A 2,2 0 0 1 15,10.76 V 7 A 1,1 0 0 1 16,6 A 2,2 0 0 0 16,2 H 8 A 2,2 0 0 0 8,6 A 1,1 0 0 1 9,7 Z"/>
+                                    <Path x:Name="PinNeedle" Stroke="#FFA9AFB5" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 12,17 V 22"/>
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
                         <ControlTemplate.Triggers>
-                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
-                                <Setter TargetName="PinPath" Property="Fill" Value="{DynamicResource AccentBrush}"/>
-                                <Setter TargetName="PinBg" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-                            </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="PinBg" Property="Background" Value="#FF2A2D35"/>
+                                <Setter TargetName="PinHover" Property="Opacity" Value="1"/>
+                                <Setter TargetName="PinBody" Property="Stroke" Value="#FFFFFFFF"/>
+                                <Setter TargetName="PinNeedle" Property="Stroke" Value="#FFFFFFFF"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter TargetName="PinBody" Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="PinBody" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                                <Setter TargetName="PinNeedle" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                    <Setter Property="Opacity" Value="0.9"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                    <Setter Property="Opacity" Value="0.9"/>
-                </DataTrigger>
                 <DataTrigger Binding="{Binding IsPinned}" Value="True">
                     <Setter Property="Opacity" Value="1"/>
                 </DataTrigger>
@@ -278,10 +302,10 @@
         </LinearGradientBrush>
         <Color x:Key="AccentGlowColor">#FF66C0F4</Color>
         <!-- Diagonal specular sheen shared by selected/focused glass controls -->
-        <LinearGradientBrush x:Key="GlassSheenBrush" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#40FFFFFF" Offset="0"/>
-            <GradientStop Color="#12FFFFFF" Offset="0.45"/>
-            <GradientStop Color="#00FFFFFF" Offset="1"/>
+        <SolidColorBrush x:Key="GlassSheenBrush" Color="#14FFFFFF"/>
+        <LinearGradientBrush x:Key="AchievementShineBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#FF353844" Offset="0"/>
+            <GradientStop Color="#FF2A2D35" Offset="1"/>
         </LinearGradientBrush>
         <SolidColorBrush x:Key="SelectedForegroundBrush" Color="#FFFFFFFF"/>
         <SolidColorBrush x:Key="DangerSurfaceBrush" Color="#FF2A2222"/>
@@ -362,8 +386,6 @@
                                     <!-- Active: faint accent-tinted frosted pane, top-lit rim -->
                                     <Border x:Name="SelFill" CornerRadius="5" Opacity="0" IsHitTestVisible="False"
                                             Background="{DynamicResource SelectedAccentBrush}"/>
-                                    <Border x:Name="SelRim" CornerRadius="5" Opacity="0" IsHitTestVisible="False"
-                                            BorderThickness="1" BorderBrush="{DynamicResource SelectedAccentRimBrush}"/>
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Margin="{TemplateBinding Padding}"/>
                                 </Grid>
@@ -375,7 +397,6 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="SelFill" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
-                                            <DoubleAnimation Storyboard.TargetName="SelRim" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.18"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </DataTrigger.EnterActions>
@@ -383,20 +404,15 @@
                                     <BeginStoryboard>
                                         <Storyboard>
                                             <DoubleAnimation Storyboard.TargetName="SelFill" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
-                                            <DoubleAnimation Storyboard.TargetName="SelRim" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/>
                                         </Storyboard>
                                     </BeginStoryboard>
                                 </DataTrigger.ExitActions>
                             </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/>
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FocusRimBrush}"/>
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="{DynamicResource FocusRimThickness}"/>
                             </Trigger>
                             <Trigger Property="IsFocused" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectedSurfaceBrush}"/>
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource FocusRimBrush}"/>
-                                <Setter TargetName="Bd" Property="BorderThickness" Value="{DynamicResource FocusRimThickness}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Root" Property="RenderTransform">
@@ -525,7 +541,7 @@
 
     <!-- Outer grid fills the entire monitor so letterboxed / transparent
          regions still capture mouse (WPF click-through fix). -->
-    <Grid x:Name="RootGrid" Background="#CC000000" IsHitTestVisible="True">
+    <Grid x:Name="RootGrid" Background="#CC000000" IsHitTestVisible="True" MouseLeftButtonDown="RootGrid_MouseLeftButtonDown">
     <!-- Blurred game artwork shown behind the overlay when a fullscreen game steps aside. -->
     <Image x:Name="BackdropImage" Stretch="UniformToFill" Visibility="Collapsed" IsHitTestVisible="False"
            RenderOptions.BitmapScalingMode="LowQuality"/>
@@ -853,8 +869,23 @@
                                      LostFocus="VolumeValueEdit_LostFocus"/>
                         </Grid>
                         <Border x:Name="VolumeSliderFocusBorder" Grid.Column="2"
-                                BorderBrush="Transparent" BorderThickness="2" CornerRadius="6"
-                                Margin="6,0,0,0" Padding="0" Height="32" VerticalAlignment="Center">
+                                BorderBrush="Transparent" BorderThickness="0" CornerRadius="4"
+                                Margin="6,1,0,1" Padding="3,0" Height="30" VerticalAlignment="Center">
+                            <!-- Same shape and fill as the selected output device row, while the controller is on the slider. -->
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                <Condition Binding="{Binding GamepadInputActive}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Background" Value="{DynamicResource SelectedSurfaceBrush}"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
                             <Slider x:Name="GameVolumeSlider" Minimum="0" Maximum="1"
                                     Value="{Binding VolumeLevel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     Height="28"
@@ -1156,24 +1187,24 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Border.Style>
                         <Style TargetType="Border">
+                            <Setter Property="Effect"><Setter.Value><DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.55" Color="Black"/></Setter.Value></Setter>
                             <Setter Property="Width" Value="1280"/>
                             <Setter Property="Height" Value="760"/>
                             <Setter Property="MaxWidth" Value="1500"/>
                             <Setter Property="MaxHeight" Value="850"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding AchievementStyle}" Value="Desktop">
-                                    <Setter Property="Width" Value="1240"/>
-                                    <Setter Property="Height" Value="800"/>
-                                    <Setter Property="MaxWidth" Value="1500"/>
-                                    <Setter Property="MaxHeight" Value="900"/>
+                                    <Setter Property="Effect" Value="{x:Null}"/>
+                                    <Setter Property="Width" Value="1033"/>
+                                    <Setter Property="Height" Value="750"/>
+                                    <Setter Property="Background" Value="#FF0A0A0A"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
-                    <Border.Effect>
-                        <DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.55" Color="Black"/>
-                    </Border.Effect>
                     <DockPanel>
+                        <!-- Desktop uses Morpheus's 1080p pixel sizes on the 1600x900 canvas -->
+                        <DockPanel.Style><Style TargetType="DockPanel"><Style.Triggers><DataTrigger Binding="{Binding AchievementStyle}" Value="Desktop"><Setter Property="LayoutTransform"><Setter.Value><ScaleTransform ScaleX="0.8333" ScaleY="0.8333"/></Setter.Value></Setter></DataTrigger></Style.Triggers></Style></DockPanel.Style>
                         <!-- Console achievement header -->
                         <Border DockPanel.Dock="Top" Padding="24,18" BorderBrush="{DynamicResource AchievementDividerBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource AchievementHeaderBrush}" CornerRadius="10,10,0,0">
                             <Border.Style>
@@ -1220,9 +1251,10 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="26,18,0,0" ToolTip="Gold: unlocked achievements earned by under 10% of players">
                                         <Viewbox Width="26" Height="26" VerticalAlignment="Center" Margin="0,0,8,0">
                                             <Canvas Width="24" Height="24">
-                                                <Path Data="M7,3 L17,3 L17,8.5 C17,11.5 14.8,13.4 12,13.4 C9.2,13.4 7,11.5 7,8.5 Z" Fill="#FFE2B04A"/>
-                                                <Path Data="M7,5 L4,5 L4,7 C4,9 5.6,10.6 7.6,10.9 M17,5 L20,5 L20,7 C20,9 18.4,10.6 16.4,10.9" Stroke="#FFE2B04A" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                                <Path Data="M10.8,13.4 L13.2,13.4 L13.2,17 L10.8,17 Z M8,21 L9,17 L15,17 L16,21 Z" Fill="#FFE2B04A"/>
+                                                <Path Data="M7,3 L17,3 L17,8.5 C17,11.5 14.8,13.4 12,13.4 C9.2,13.4 7,11.5 7,8.5 Z" Fill="{StaticResource TrophyGoldBrush}"/>
+                                                <Path Data="M8.6,4.6 L10,4.6 L10,8.4 C10,9.5 10.5,10.4 11.3,11 C9.7,10.5 8.6,9.3 8.6,8 Z" Fill="#59FFFFFF"/>
+                                                <Path Data="M7,5 L4,5 L4,7 C4,9 5.6,10.6 7.6,10.9 M17,5 L20,5 L20,7 C20,9 18.4,10.6 16.4,10.9" Stroke="{StaticResource TrophyGoldBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                <Path Data="M10.8,13.4 L13.2,13.4 L13.2,17 L10.8,17 Z M8,21 L9,17 L15,17 L16,21 Z" Fill="{StaticResource TrophyGoldBrush}"/>
                                             </Canvas>
                                         </Viewbox>
                                         <TextBlock Text="{Binding GoldTrophyCount}" FontSize="22" Foreground="#FFF0F1F2" VerticalAlignment="Center"/>
@@ -1230,9 +1262,10 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="26,18,0,0" ToolTip="Silver: unlocked achievements earned by 10% to under 50% of players">
                                         <Viewbox Width="26" Height="26" VerticalAlignment="Center" Margin="0,0,8,0">
                                             <Canvas Width="24" Height="24">
-                                                <Path Data="M7,3 L17,3 L17,8.5 C17,11.5 14.8,13.4 12,13.4 C9.2,13.4 7,11.5 7,8.5 Z" Fill="#FFB9C2CC"/>
-                                                <Path Data="M7,5 L4,5 L4,7 C4,9 5.6,10.6 7.6,10.9 M17,5 L20,5 L20,7 C20,9 18.4,10.6 16.4,10.9" Stroke="#FFB9C2CC" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                                <Path Data="M10.8,13.4 L13.2,13.4 L13.2,17 L10.8,17 Z M8,21 L9,17 L15,17 L16,21 Z" Fill="#FFB9C2CC"/>
+                                                <Path Data="M7,3 L17,3 L17,8.5 C17,11.5 14.8,13.4 12,13.4 C9.2,13.4 7,11.5 7,8.5 Z" Fill="{StaticResource TrophySilverBrush}"/>
+                                                <Path Data="M8.6,4.6 L10,4.6 L10,8.4 C10,9.5 10.5,10.4 11.3,11 C9.7,10.5 8.6,9.3 8.6,8 Z" Fill="#59FFFFFF"/>
+                                                <Path Data="M7,5 L4,5 L4,7 C4,9 5.6,10.6 7.6,10.9 M17,5 L20,5 L20,7 C20,9 18.4,10.6 16.4,10.9" Stroke="{StaticResource TrophySilverBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                <Path Data="M10.8,13.4 L13.2,13.4 L13.2,17 L10.8,17 Z M8,21 L9,17 L15,17 L16,21 Z" Fill="{StaticResource TrophySilverBrush}"/>
                                             </Canvas>
                                         </Viewbox>
                                         <TextBlock Text="{Binding SilverTrophyCount}" FontSize="22" Foreground="#FFF0F1F2" VerticalAlignment="Center"/>
@@ -1240,9 +1273,10 @@
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="26,18,0,0" ToolTip="Bronze: unlocked achievements earned by 50% or more of players">
                                         <Viewbox Width="26" Height="26" VerticalAlignment="Center" Margin="0,0,8,0">
                                             <Canvas Width="24" Height="24">
-                                                <Path Data="M7,3 L17,3 L17,8.5 C17,11.5 14.8,13.4 12,13.4 C9.2,13.4 7,11.5 7,8.5 Z" Fill="#FFC9784F"/>
-                                                <Path Data="M7,5 L4,5 L4,7 C4,9 5.6,10.6 7.6,10.9 M17,5 L20,5 L20,7 C20,9 18.4,10.6 16.4,10.9" Stroke="#FFC9784F" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                                <Path Data="M10.8,13.4 L13.2,13.4 L13.2,17 L10.8,17 Z M8,21 L9,17 L15,17 L16,21 Z" Fill="#FFC9784F"/>
+                                                <Path Data="M7,3 L17,3 L17,8.5 C17,11.5 14.8,13.4 12,13.4 C9.2,13.4 7,11.5 7,8.5 Z" Fill="{StaticResource TrophyBronzeBrush}"/>
+                                                <Path Data="M8.6,4.6 L10,4.6 L10,8.4 C10,9.5 10.5,10.4 11.3,11 C9.7,10.5 8.6,9.3 8.6,8 Z" Fill="#59FFFFFF"/>
+                                                <Path Data="M7,5 L4,5 L4,7 C4,9 5.6,10.6 7.6,10.9 M17,5 L20,5 L20,7 C20,9 18.4,10.6 16.4,10.9" Stroke="{StaticResource TrophyBronzeBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                <Path Data="M10.8,13.4 L13.2,13.4 L13.2,17 L10.8,17 Z M8,21 L9,17 L15,17 L16,21 Z" Fill="{StaticResource TrophyBronzeBrush}"/>
                                             </Canvas>
                                         </Viewbox>
                                         <TextBlock Text="{Binding BronzeTrophyCount}" FontSize="22" Foreground="#FFF0F1F2" VerticalAlignment="Center"/>
@@ -1257,45 +1291,75 @@
                         </Border>
 
                         <!-- Desktop compact header (previous achievement style) -->
-                        <Border DockPanel.Dock="Top" Padding="20,12" BorderBrush="{DynamicResource AchievementDividerBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource AchievementHeaderBrush}" CornerRadius="8,8,0,0">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding AchievementStyle}" Value="Desktop">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
+                        <Border DockPanel.Dock="Top" Padding="30,24,30,14">
+                            <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding AchievementStyle}" Value="Desktop"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Border.Style>
+                            <Border.Resources>
+                                <Style TargetType="CheckBox">
+                                    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+                                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                                            <Border x:Name="T" UseLayoutRounding="True" SnapsToDevicePixels="True" Width="38" Height="22" CornerRadius="11" Background="#FF262626" BorderBrush="#FF4A4A4A" BorderThickness="1">
+                                                <Ellipse x:Name="K" Width="14" Height="14" Fill="#FFC8C8C8" HorizontalAlignment="Left" Margin="3,0"/>
+                                            </Border>
+                                            <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="T" Property="Background" Value="#FFE2E2E2"/><Setter TargetName="T" Property="BorderBrush" Value="#FFE2E2E2"/>
+                                                <Setter TargetName="K" Property="Fill" Value="#FF161616"/><Setter TargetName="K" Property="HorizontalAlignment" Value="Right"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate></Setter.Value></Setter>
                                 </Style>
-                            </Border.Style>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Width="36" Height="36" CornerRadius="4" Background="#FF101216" ClipToBounds="True" VerticalAlignment="Center" Margin="0,0,14,0">
-                                    <Image Source="{Binding CoverImagePath}" Stretch="UniformToFill"/>
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding GameTitle}" FontSize="18" FontWeight="SemiBold" Foreground="#FFF1F2F4" TextTrimming="CharacterEllipsis"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                        <TextBlock Text="Achievements: " FontSize="12" Foreground="#FF9AA2AA"/>
-                                        <TextBlock Text="{Binding UnlockedCount}" FontSize="12" Foreground="#FFCFD4D9"/>
-                                        <TextBlock Text=" / " FontSize="12" Foreground="#FF9AA2AA"/>
-                                        <TextBlock Text="{Binding TotalAchievementCount}" FontSize="12" Foreground="#FFCFD4D9"/>
+                                <Style x:Key="DeskLink" TargetType="Button">
+                                    <Setter Property="Foreground" Value="#FFE8E8E8"/><Setter Property="FontSize" Value="14"/><Setter Property="Height" Value="34"/>
+                                    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                                        <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="3" Padding="8,0"><ContentPresenter VerticalAlignment="Center"/></Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#0CFFFFFF"/></Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#FF9A9A9A"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate></Setter.Value></Setter>
+                                </Style>
+                            </Border.Resources>
+                            <StackPanel>
+                                <DockPanel>
+                                    <Border Width="128" Height="192" CornerRadius="3" BorderBrush="#FF303030" BorderThickness="1" Background="#FF141414" Margin="0,0,22,0">
+                                        <Image Source="{Binding CoverImagePath}" Stretch="UniformToFill"/>
+                                    </Border>
+                                    <Button DockPanel.Dock="Right" Content="✕" Width="36" Height="36" VerticalAlignment="Top" Style="{StaticResource OverlayCloseButton}" Command="{Binding CloseAchievementBrowserCommand}" ClickMode="Press"/>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding GameTitle}" FontSize="26" FontWeight="Bold" Foreground="#FFE8E8E8" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock FontSize="13.5" Foreground="#FFAAAAAA" Margin="0,4,0,14"><Run Text="Achievements: "/><Run Text="{Binding UnlockedCount, Mode=OneWay}"/><Run Text=" / "/><Run Text="{Binding TotalAchievementCount, Mode=OneWay}"/><Run Text="   |   Playtime: "/><Run Text="{Binding TotalPlaytimeText, Mode=OneWay}"/></TextBlock>
+                                        <Border Background="#16FFFFFF" CornerRadius="3" Padding="16,9,16,12" Height="66">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding DeskProgressText}" FontSize="15" FontWeight="Bold" Foreground="#FFE8E8E8"/>
+                                                    <TextBlock Text="{Binding DeskPercentText}" FontSize="14" Foreground="#FF8A8A8A" Margin="6,0,0,0"/>
+                                                </StackPanel>
+                                                <ProgressBar Height="10" Margin="0,11,0,0" Maximum="1" Value="{Binding DeskFraction, Mode=OneWay}" Background="#FF282828" Foreground="#FFE2E2E2" BorderThickness="0"/>
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
-                                </StackPanel>
-                                <Button Grid.Column="2" Content="✕" Width="36" Height="36" FontSize="14" FontWeight="Bold"
-                                        Style="{StaticResource OverlayCloseButton}"
-                                        Command="{Binding CloseAchievementBrowserCommand}" ClickMode="Press"
-                                        VerticalAlignment="Center" HorizontalAlignment="Right"
-                                        IsTabStop="True" ToolTip="Close"/>
-                            </Grid>
+                                </DockPanel>
+                                <DockPanel Margin="0,26,0,0" LastChildFill="False">
+                                    <CheckBox Content="Show Global Stats" IsChecked="{Binding ShowGlobalStats}" Foreground="#FFDCDCDC" FontSize="14" VerticalAlignment="Center" Margin="0,0,28,0"/>
+                                    <CheckBox Content="Pin Achievements" IsChecked="{Binding PinMode}" Foreground="#FFDCDCDC" FontSize="14" VerticalAlignment="Center"/>
+                                    <Grid DockPanel.Dock="Right" Width="210" Height="34" Background="#FF0E0E0E">
+                                        <TextBlock Text="Search..." Foreground="#FF787878" FontSize="14" Margin="12,0" VerticalAlignment="Center">
+                                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding AchievementSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBox Text="{Binding AchievementSearch, UpdateSourceTrigger=PropertyChanged}" Background="Transparent" Foreground="#FFE8E8E8" CaretBrush="White" BorderBrush="#FF2C2C2C" FontSize="14" Padding="8,0" VerticalContentAlignment="Center"/>
+                                    </Grid>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource DeskLink}" Content="{Binding SortLabel}" Command="{Binding CycleSortCommand}" Margin="0,0,12,0"/>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource DeskLink}" Content="{Binding SortArrow}" Command="{Binding SortDirectionCommand}"/>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource DeskLink}" Content="{Binding FilterLabel}" Command="{Binding CycleFilterCommand}" Margin="0,0,6,0"/>
+                                </DockPanel>
+                            </StackPanel>
                         </Border>
 
                         <!-- Filter tabs: All / Unlocked / Locked (/ Pinned); LB / RB switch tabs -->
                         <Border DockPanel.Dock="Top" Padding="16,8" BorderBrush="{DynamicResource AchievementDividerBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource AchievementHeaderBrush}">
+                            <Border.Style><Style TargetType="Border"><Style.Triggers><DataTrigger Binding="{Binding AchievementStyle}" Value="Desktop"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <Border Style="{StaticResource PadChip}" Margin="0,0,10,0" Visibility="{Binding GamepadHintsVisible, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Style="{StaticResource PadChipText}" Text="{Binding PromptLb}"/>
@@ -1347,10 +1411,10 @@
                                  ScrollViewer.CanContentScroll="True">
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
-                                    <Setter Property="Padding" Value="12,8"/>
+                                    <Setter Property="Padding" Value="14,12"/>
                                     <Setter Property="BorderThickness" Value="1"/>
-                                    <Setter Property="Tag"><Setter.Value><CornerRadius>10</CornerRadius></Setter.Value></Setter>
-                                    <Setter Property="Margin" Value="0,0,0,10"/>
+                                    <Setter Property="Tag"><Setter.Value><CornerRadius>18</CornerRadius></Setter.Value></Setter>
+                                    <Setter Property="Margin" Value="0,0,0,12"/>
                                     <Setter Property="MinHeight" Value="0"/>
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                     <Setter Property="Focusable" Value="True"/>
@@ -1359,13 +1423,16 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="Bd" Background="{DynamicResource AchievementItemBrush}" CornerRadius="{TemplateBinding Tag}" Padding="{TemplateBinding Padding}" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{DynamicResource AchievementItemBorderBrush}" ClipToBounds="True">
-                                                    <Grid>
-                                                        <Border x:Name="SelBar" Width="3" CornerRadius="2" HorizontalAlignment="Left" Margin="-6,3,0,3"
-                                                                Background="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
-                                                        <ContentPresenter/>
-                                                    </Grid>
-                                                </Border>
+                                                <Grid>
+                                                    <Border x:Name="Bd" Background="{DynamicResource AchievementItemBrush}" CornerRadius="{TemplateBinding Tag}" Padding="{TemplateBinding Padding}" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{DynamicResource AchievementItemBorderBrush}" ClipToBounds="True">
+                                                        <Grid>
+                                                                                                                    <ContentPresenter/>
+                                                        </Grid>
+                                                    </Border>
+                                                    <!-- Selected row (Console): the same grey shine as a selected button, over the whole row including the tinted pane -->
+                                                    <Border x:Name="Shine" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0.18"
+                                                            CornerRadius="{TemplateBinding Tag}" Background="{DynamicResource AchievementShineBrush}"/>
+                                                </Grid>
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AchievementItemHoverBrush}"/>
@@ -1374,13 +1441,12 @@
                                                         <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AchievementSelectedBorderBrush}"/>
                                                         <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AchievementSelectedBrush}"/>
                                                     </Trigger>
-                                                    <!-- Accent bar only in the Console preset (BorderThickness 1); Desktop uses a 2px outline instead -->
                                                     <MultiTrigger>
                                                         <MultiTrigger.Conditions>
                                                             <Condition Property="IsSelected" Value="True"/>
                                                             <Condition Property="BorderThickness" Value="1"/>
                                                         </MultiTrigger.Conditions>
-                                                        <Setter TargetName="SelBar" Property="Visibility" Value="Visible"/>
+                                                        <Setter TargetName="Shine" Property="Visibility" Value="Visible"/>
                                                     </MultiTrigger>
                                                     <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                                         <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AchievementSelectedBorderBrush}"/>
@@ -1391,10 +1457,8 @@
                                     </Setter>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding DataContext.AchievementStyle, RelativeSource={RelativeSource AncestorType=Window}}" Value="Desktop">
-                                            <Setter Property="Padding" Value="8,5"/>
-                                            <Setter Property="Margin" Value="0,0,0,4"/>
-                                            <Setter Property="BorderThickness" Value="2"/>
-                                            <Setter Property="Tag"><Setter.Value><CornerRadius>3</CornerRadius></Setter.Value></Setter>
+                                            <Setter Property="Margin" Value="0"/>
+                                            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter>
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -1402,46 +1466,44 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
-                                    <Grid x:Name="DesktopAchievementCard" Visibility="Collapsed" Height="58">
-                                        <Grid.Style>
-                                            <Style TargetType="Grid">
-                                                <Setter Property="Opacity" Value="1"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsUnlocked}" Value="False"><Setter Property="Opacity" Value="0.72"/></DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Grid.Style>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Border Width="52" Height="52" CornerRadius="2" Margin="0,0,16,0" VerticalAlignment="Center" Background="#FF12141A" ClipToBounds="True">
-                                            <Image Source="{Binding IconUrl}" Stretch="UniformToFill"/>
+                                    <StackPanel x:Name="DesktopAchievementCard" Visibility="Collapsed" Margin="14,0">
+                                        <TextBlock Text="{Binding SectionTitle}" FontSize="12.5" Foreground="#FF8A8A8A" Padding="10,21,0,8">
+                                            <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding SectionTitle}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                        </TextBlock>
+                                        <Border Height="78" CornerRadius="3" BorderThickness="1.5">
+                                            <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="Background" Value="#09FFFFFF"/></DataTrigger>
+                                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter Property="Background" Value="#14FFFFFF"/><Setter Property="BorderBrush" Value="#FF9A9A9A"/></DataTrigger>
+                                            </Style.Triggers></Style></Border.Style>
+                                            <Border BorderBrush="#0EFFFFFF" BorderThickness="0,0,0,1">
+                                                <DockPanel Margin="10,0,16,0">
+                                                    <Border Width="54" Height="54" BorderThickness="1" BorderBrush="#FF5C5C5C" Margin="0,0,14,0">
+                                                        <Image Source="{Binding IconUrl, Converter={StaticResource SharpIcon}, ConverterParameter=45}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                    </Border>
+                                                    <StackPanel DockPanel.Dock="Right" Width="108" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" UseLayoutRounding="True">
+                                                        <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding DataContext.ShowGlobalStats, RelativeSource={RelativeSource AncestorType=Window}}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+                                                        <Path Width="20" Height="20" Margin="0,1,8,0" VerticalAlignment="Center" Stroke="#FFB8BCBF" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M10,1.5 A8.5,8.5 0 1 1 10,18.5 A8.5,8.5 0 1 1 10,1.5 Z M10,1.5 C4.8,6 4.8,14 10,18.5 C15.2,14 15.2,6 10,1.5 Z M2,7 L18,7 M2,13 L18,13"/>
+                                                        <TextBlock Text="{Binding PercentText}" FontFamily="Segoe UI" FontSize="22" FontWeight="Bold" Foreground="#FFAAAAAA" VerticalAlignment="Center" TextOptions.TextFormattingMode="Ideal"/>
+                                                    </StackPanel>
+                                                    <Grid DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,14,0">
+                                                        <Grid.Style><Style TargetType="Grid"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsPinned}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                            <DataTrigger Binding="{Binding DataContext.PinMode, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                        </Style.Triggers></Style></Grid.Style>
+                                                        <Button Style="{StaticResource PinButtonStyle}" Click="AchievementPinButton_Click" Opacity="1"/>
+                                                    </Grid>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding SteamDateText}" FontFamily="Segoe UI" FontSize="13.5" Foreground="#FFACB0B4" TextOptions.TextFormattingMode="Display" TextOptions.TextHintingMode="Fixed" TextOptions.TextRenderingMode="Grayscale" VerticalAlignment="Center" Margin="20,0,20,0"/>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontSize="15.5" FontWeight="Bold" Foreground="#FFE8E8E8" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Description}" FontSize="13.5" Foreground="#FFB4B4B4" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
                                         </Border>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" Foreground="#FFF2F3F5" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
-                                            <TextBlock Text="{Binding Description}" Foreground="#FFDADDE1" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
-                                            <!-- Rarity text is deliberately NOT tinted: plain grey -->
-                                            <TextBlock Text="{Binding DeckRarityText}" FontSize="11" Foreground="#FF8B929A" Margin="0,3,0,0" TextTrimming="CharacterEllipsis">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding DeckRarityText}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,6,0" HorizontalAlignment="Right">
-                                            <Button Style="{StaticResource PinButtonStyle}" Click="AchievementPinButton_Click" Margin="0,0,10,0"/>
-                                            <TextBlock Text="{Binding DeckStatusText}" Foreground="#FF9AA1A9" FontSize="12" TextAlignment="Right" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Grid>
-                                    <Grid x:Name="ConsoleAchievementCard" Opacity="{Binding DisplayOpacity}" Height="100">
+                                    </StackPanel>
+                                    <Grid x:Name="ConsoleAchievementCard" Opacity="{Binding DisplayOpacity}" Height="70">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="104"/>
+                                            <ColumnDefinition Width="84"/>
                                             <ColumnDefinition Width="1.5*"/>
                                             <ColumnDefinition Width="1"/>
                                             <ColumnDefinition Width="1*"/>
@@ -1457,7 +1519,7 @@
                                         </Grid.RowDefinitions>
 
                                         <!-- Rarity-tinted description pane, full card height -->
-                                        <Border Grid.Column="3" Grid.RowSpan="5" Margin="0,-8,-12,-8" CornerRadius="0,10,10,0" ClipToBounds="True">
+                                        <Border Grid.Column="3" Grid.RowSpan="5" Margin="0,-12,-14,-12" CornerRadius="0,18,18,0" ClipToBounds="True">
                                             <Grid>
                                                 <Grid.OpacityMask>
                                                     <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
@@ -1465,8 +1527,8 @@
                                                         <GradientStop Color="#FF000000" Offset="1"/>
                                                     </LinearGradientBrush>
                                                 </Grid.OpacityMask>
-                                                <Border Style="{StaticResource AchievementTintPane}"/>
-                                                <Rectangle Fill="{StaticResource AchievementStripeBrush}" Opacity="0.55">
+                                                <Border Style="{StaticResource AchievementTintPane}" CornerRadius="0,18,18,0"/>
+                                                <Rectangle Fill="{StaticResource AchievementStripeBrush}" Opacity="0.55" RadiusX="18" RadiusY="18">
                                                     <Rectangle.OpacityMask>
                                                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                                             <GradientStop Color="#00000000" Offset="0.4"/>
@@ -1477,12 +1539,12 @@
                                             </Grid>
                                         </Border>
 
-                                        <Border Grid.Column="0" Grid.RowSpan="5" Width="84" Height="84" CornerRadius="4" Background="#FF101216" BorderBrush="#338C969F" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Left" ClipToBounds="True">
-                                            <Image Source="{Binding IconUrl}" Stretch="UniformToFill"/>
+                                        <Border Grid.Column="0" Grid.RowSpan="5" Width="64" Height="64" CornerRadius="4" Background="#FF101216" BorderBrush="#338C969F" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Left" ClipToBounds="True">
+                                            <Image Source="{Binding IconUrl, Converter={StaticResource SharpIcon}, ConverterParameter=64}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" UseLayoutRounding="True"/>
                                         </Border>
-                                        <Grid Grid.Column="0" Grid.RowSpan="5" Width="84" Height="84" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Grid Grid.Column="0" Grid.RowSpan="5" Width="64" Height="64" HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <Button Style="{StaticResource PinButtonStyle}" Click="AchievementPinButton_Click"
-                                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5,5,0,0"/>
+                                                    HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2,2,0,0" Background="#B3000000"/>
                                         </Grid>
 
                                         <!-- Title + unlock date (date only for unlocked achievements) -->

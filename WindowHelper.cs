@@ -103,6 +103,7 @@ namespace PlayniteGameOverlay
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_ASYNCWINDOWPOS = 0x4000;
         private const uint SWP_SHOWWINDOW = 0x0040;
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -130,6 +131,15 @@ namespace PlayniteGameOverlay
         /// Reliable foreground activation (AttachThreadInput + restore + bring-to-top).
         /// Needed so "Return to game" / "Return to Playnite" work on the first click.
         /// </summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageTimeout")]
+        private static extern IntPtr PingWindow(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
+
+        private static bool IsBusy(IntPtr hwnd)
+        {
+            // WM_NULL with SMTO_ABORTIFHUNG: no answer within 60 ms means the window's thread is occupied.
+            return hwnd != IntPtr.Zero && PingWindow(hwnd, 0, IntPtr.Zero, IntPtr.Zero, 0x0002, 60, out _) == IntPtr.Zero;
+        }
+
         public static void ForceFocusWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero)
@@ -144,6 +154,15 @@ namespace PlayniteGameOverlay
             try
             {
                 ReleaseMouseLock(nudgeCursor: false);
+
+                // Attaching to (or waiting on) a busy game freezes our UI, and with it Alt+Tab.
+                IntPtr busy = GetForegroundWindow();
+                if (IsBusy(busy) || IsBusy(hwnd))
+                {
+                    ShowWindowAsync(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
+                    SetForegroundWindow(hwnd);
+                    return;
+                }
 
                 if (IsIconic(hwnd))
                     ShowWindow(hwnd, SW_RESTORE);
@@ -332,6 +351,10 @@ namespace PlayniteGameOverlay
         {
             try
             {
+                // Overlay opened with the controller: the cursor is hidden on purpose (CursorAutoHide). Reloading the system cursors, or
+                // warping the pointer (which CursorAutoHide takes for mouse use), would make it appear in the middle of the screen.
+                bool padHidden = CursorAutoHide.IsHidden;
+                if (padHidden) restoreCursors = false;
                 ClipCursor(IntPtr.Zero);
                 // WPF controls rely on mouse capture between button-down and button-up.
                 // The periodic overlay refresh must not release that capture, or clicks
@@ -359,6 +382,7 @@ namespace PlayniteGameOverlay
 
                 if (nudgeCursor)
                 {
+                    if (padHidden) CursorAutoHide.IgnoreMovementFor(700);
                     int cx = GetSystemMetrics(SM_CXSCREEN) / 2;
                     int cy = GetSystemMetrics(SM_CYSCREEN) / 2;
                     SetCursorPos(cx + 40, cy + 40);
@@ -378,6 +402,11 @@ namespace PlayniteGameOverlay
         /// </summary>
         public static uint SpiBroadcastFlag()
         {
+            // Never broadcast. The broadcast waits on every top-level window on the desktop, so one busy or hung window (a game that is
+            // loading, another app) froze Playnite's UI thread for good: the log of a hang stops right after "ShowOverlay". SPI_SETCURSORS
+            // reloads the cursors without it; other windows just pick the cursor up on their next mouse move.
+            return 0u;
+#pragma warning disable CS0162
             if (IsAnyProcessFrozen) return 0u;
             // Right after NtResume the game's windows are not pumping messages yet, and the
             // broadcast blocks the caller (Playnite's UI thread) until every top-level window
@@ -1279,8 +1308,10 @@ namespace PlayniteGameOverlay
 
                     try
                     {
+                        // ShowWindowAsync, not ShowWindow: ShowWindow SENDS the message and waits for the game's window thread,
+                        // so a game that is busy (a recomp loading, a swap chain resize) froze Playnite's UI ("Not Responding").
                         if (!IsIconic(hwnd))
-                            ShowWindow(hwnd, SW_MINIMIZE);
+                            ShowWindowAsync(hwnd, SW_MINIMIZE);
                     }
                     catch { }
 
@@ -1308,7 +1339,7 @@ namespace PlayniteGameOverlay
                     try
                     {
                         SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);   // async: do not wait for the game's window thread
                     }
                     catch { }
 
@@ -1534,9 +1565,10 @@ namespace PlayniteGameOverlay
                 if (IsIconic(gameHwnd))
                 {
                     // Restore size/position without forcing the game to the foreground
-                    ShowWindow(gameHwnd, SW_RESTORE);
+                    // Async: never wait on the game's window thread (it may be busy or suspended).
+                    ShowWindowAsync(gameHwnd, SW_RESTORE);
                     // If restore activated it, push it behind topmost overlay path below
-                    ShowWindow(gameHwnd, SW_SHOWNOACTIVATE);
+                    ShowWindowAsync(gameHwnd, SW_SHOWNOACTIVATE);
                 }
             }
             catch { /* ignore */ }
@@ -2228,8 +2260,10 @@ namespace PlayniteGameOverlay
 
                 if (taskbarAbove)
                     SetWindowPos(overlay, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                // SWP_ASYNCWINDOWPOS (0x4000): the friends window belongs to another process; a synchronous call would freeze our UI thread
+                // if that process (or the game) stops answering, which is what "Playnite (Not Responding)" looks like.
                 if (friendsValid && (taskbarAbove || friendsBelow))
-                    SetWindowPos(friends, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    SetWindowPos(friends, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | 0x4000);
             }
             catch { /* best-effort */ }
         }
@@ -2558,6 +2592,234 @@ namespace PlayniteGameOverlay
         private static System.Windows.Threading.DispatcherTimer _timer;
         private static long _last;
         private static long _started;
+        private static long _beat;                 // last time the UI thread's own timer ran (Stopwatch ticks)
+        private static System.Threading.Thread _uiThread;
+        private static System.Threading.Thread _dog;
+
+        /// <summary>
+        /// Watchdog: when the UI thread has not run its timer for 1.5 s it writes where that thread is stuck (its managed call stack),
+        /// once per stall. This is how "Playnite Not Responding" gets traced to the exact call that blocks.
+        /// </summary>
+        private static void StartWatchdog()
+        {
+            try
+            {
+                if (_dog != null) return;
+                _uiThread = System.Threading.Thread.CurrentThread;
+                _uiNativeThreadId = GetCurrentThreadId();
+                System.Threading.Interlocked.Exchange(ref _beat, Stopwatch.GetTimestamp());
+                _dog = new System.Threading.Thread(() =>
+                {
+                    bool reported = false, nativeDone = false; long stalledSince = 0;
+                    while (true)
+                    {
+                        try
+                        {
+                            System.Threading.Thread.Sleep(250);
+                            long now = Stopwatch.GetTimestamp();
+                            double staleMs = (now - System.Threading.Interlocked.Read(ref _beat)) * 1000.0 / Stopwatch.Frequency;
+                            if (staleMs < 1000) { reported = false; nativeDone = false; stalledSince = 0; continue; }
+                            if (staleMs >= 1500 && !reported)
+                            {
+                                reported = true; stalledSince = now;
+                                Breadcrumb.Write("UiBlocked: the UI thread has not run for " + staleMs.ToString("0") + " ms. It is stuck in: " + CaptureStack(_uiThread));
+                            }
+                            else if (reported && (now - stalledSince) * 1000.0 / Stopwatch.Frequency >= 8000)
+                            {
+                                stalledSince = now;
+                                Breadcrumb.Write("UiBlocked (still, " + staleMs.ToString("0") + " ms): " + CaptureStack(_uiThread));
+                                // Native call stack only for a real hang (5 s+), once per stall: the short stalls while Playnite starts never trigger it.
+                                if (!nativeDone && staleMs >= 5000) { nativeDone = true; Breadcrumb.Write("UiBlocked native stack: " + CaptureNativeStack(_uiNativeThreadId)); }
+                            }
+                        }
+                        catch { }
+                    }
+                }) { IsBackground = true, Name = "PGO-UiWatchdog", Priority = System.Threading.ThreadPriority.AboveNormal };
+                _dog.Start();
+            }
+            catch { }
+        }
+
+        // ---- what is the stuck UI thread waiting for? (Windows "wait chain" API, the same one Task Manager's "Analyze wait chain" uses) ----
+        [DllImport("advapi32.dll", SetLastError = true)] private static extern IntPtr OpenThreadWaitChainSession(uint flags, IntPtr callback);
+        [DllImport("advapi32.dll")] private static extern void CloseThreadWaitChainSession(IntPtr wctHandle);
+        [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetThreadWaitChain(IntPtr wctHandle, IntPtr context, uint flags, uint threadId, ref int nodeCount, IntPtr nodeInfoArray, out int isCycle);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+
+        private static uint _uiNativeThreadId;
+        private const int WctNodeSize = 280;   // sizeof(WAITCHAIN_NODE_INFO) on x64 (x86: 272)
+
+        private static string CaptureStack(System.Threading.Thread unused)
+        {
+            uint tid = _uiNativeThreadId;
+            if (tid == 0) return "(UI thread id unknown)";
+            IntPtr session = IntPtr.Zero, buf = IntPtr.Zero;
+            try
+            {
+                session = OpenThreadWaitChainSession(0, IntPtr.Zero);
+                if (session == IntPtr.Zero) return "(wait chain session failed, error " + Marshal.GetLastWin32Error() + ")";
+                // sizeof(WAITCHAIN_NODE_INFO) is 280 in both 32- and 64-bit processes (its LARGE_INTEGER is 8-byte aligned). The buffer is
+                // allocated far larger than needed on purpose: a too-small one lets Windows write past its end and crash Playnite.
+                const int size = 280;
+                int count = 16;
+                buf = Marshal.AllocHGlobal(size * 32);
+                for (int z = 0; z < size * 32; z++) Marshal.WriteByte(buf, z, 0);
+                int cycle;
+                // WCTP_GETINFO_ALL_FLAGS = 0x7 (COM + critical section + ALPC)
+                if (!GetThreadWaitChain(session, IntPtr.Zero, 0x7, tid, ref count, buf, out cycle))
+                    return "(wait chain query failed, error " + Marshal.GetLastWin32Error() + ")";
+                var sb = new System.Text.StringBuilder();
+                if (cycle != 0) sb.Append("DEADLOCK CYCLE. ");
+                if (count > 16) count = 16;
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr n = buf + i * size;
+                    int type = Marshal.ReadInt32(n, 0), status = Marshal.ReadInt32(n, 4);
+                    if (i > 0) sb.Append(" -> ");
+                    if (type == 8 || type == 6 || type == 7)   // thread / thread wait / process wait
+                    {
+                        uint pid = (uint)Marshal.ReadInt32(n, 8), t2 = (uint)Marshal.ReadInt32(n, 12);
+                        string pn = "?";
+                        try { pn = pid == (uint)Process.GetCurrentProcess().Id ? "Playnite" : Process.GetProcessById((int)pid).ProcessName; } catch { }
+                        sb.Append(WctTypeName(type)).Append("(").Append(pn).Append(" pid=").Append(pid).Append(" tid=").Append(t2).Append(", ").Append(WctStatusName(status)).Append(")");
+                    }
+                    else
+                    {
+                        string name = "";
+                        try { name = Marshal.PtrToStringUni(n + 8, 64); } catch { }
+                        int z0 = name.IndexOf('\0'); if (z0 >= 0) name = name.Substring(0, z0);
+                        sb.Append(WctTypeName(type)).Append(name.Length > 0 ? "[" + name + "]" : "").Append("(").Append(WctStatusName(status)).Append(")");
+                    }
+                }
+                return sb.ToString();
+            }
+            catch (Exception ex) { return "(wait chain failed: " + ex.Message + ")"; }
+            finally
+            {
+                if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+                if (session != IntPtr.Zero) CloseThreadWaitChainSession(session);
+            }
+        }
+
+
+        // ---- native call stack of the stuck UI thread (32-bit Playnite): names the exact Windows function it is waiting in ----
+        [DllImport("kernel32.dll")] private static extern IntPtr OpenThread(uint access, bool inherit, uint threadId);
+        [DllImport("kernel32.dll")] private static extern uint SuspendThread(IntPtr h);
+        [DllImport("kernel32.dll")] private static extern uint ResumeThread(IntPtr h);
+        [DllImport("kernel32.dll")] private static extern bool GetThreadContext(IntPtr h, IntPtr ctx);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] private static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] private static extern IntPtr GetProcAddress(IntPtr module, string name);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] private static extern IntPtr LoadLibrary(string name);
+        [DllImport("dbghelp.dll", SetLastError = true)] private static extern bool SymInitialize(IntPtr proc, IntPtr searchPath, bool invade);
+        [DllImport("dbghelp.dll")] private static extern uint SymSetOptions(uint options);
+        [DllImport("dbghelp.dll", SetLastError = true)] private static extern bool StackWalk64(uint machine, IntPtr proc, IntPtr thread, IntPtr frame, IntPtr ctx, IntPtr readMem, IntPtr funcTable, IntPtr moduleBase, IntPtr translate);
+        [DllImport("dbghelp.dll", SetLastError = true)] private static extern bool SymFromAddr(IntPtr proc, ulong address, out ulong displacement, IntPtr symbol);
+        private static bool _symReady;
+
+        private static string CaptureNativeStack(uint tid)
+        {
+            if (IntPtr.Size != 4) return "(native stack: only implemented for 32-bit Playnite)";
+            IntPtr hThread = IntPtr.Zero, ctx = IntPtr.Zero, frame = IntPtr.Zero;
+            var pcs = new ulong[24]; int n = 0;
+            try
+            {
+                hThread = OpenThread(0x2 | 0x8 | 0x40, false, tid);
+                if (hThread == IntPtr.Zero) return "(native stack: OpenThread failed " + Marshal.GetLastWin32Error() + ")";
+                IntPtr dbg = LoadLibrary("dbghelp.dll");
+                IntPtr fnTable = GetProcAddress(dbg, "SymFunctionTableAccess64"), modBase = GetProcAddress(dbg, "SymGetModuleBase64");
+                IntPtr proc = GetCurrentProcess();
+                if (!_symReady)
+                {
+                    SymSetOptions(0x2 | 0x4);   // undecorate names, deferred loads
+                    _symReady = SymInitialize(proc, IntPtr.Zero, true);
+                }
+                ctx = Marshal.AllocHGlobal(1024); frame = Marshal.AllocHGlobal(1024);
+                for (int i = 0; i < 1024; i++) { Marshal.WriteByte(ctx, i, 0); Marshal.WriteByte(frame, i, 0); }
+                Marshal.WriteInt32(ctx, 0, 0x10007);   // CONTEXT_FULL (x86)
+
+                // While the thread is suspended: no managed allocation, no logging. Collect raw addresses only.
+                SuspendThread(hThread);
+                try
+                {
+                    if (!GetThreadContext(hThread, ctx)) return "(native stack: GetThreadContext failed " + Marshal.GetLastWin32Error() + ")";
+                    long eip = (uint)Marshal.ReadInt32(ctx, 184), ebp = (uint)Marshal.ReadInt32(ctx, 180), esp = (uint)Marshal.ReadInt32(ctx, 196);
+                    Marshal.WriteInt64(frame, 0, eip);  Marshal.WriteInt32(frame, 12, 3);   // AddrPC   (flat)
+                    Marshal.WriteInt64(frame, 32, ebp); Marshal.WriteInt32(frame, 44, 3);   // AddrFrame
+                    Marshal.WriteInt64(frame, 48, esp); Marshal.WriteInt32(frame, 60, 3);   // AddrStack
+                    pcs[n++] = (ulong)eip;
+                    while (n < pcs.Length && StackWalk64(0x14c, proc, hThread, frame, ctx, IntPtr.Zero, fnTable, modBase, IntPtr.Zero))
+                    {
+                        ulong pc = (ulong)Marshal.ReadInt64(frame, 0);
+                        if (pc == 0) break;
+                        pcs[n++] = pc;
+                    }
+                }
+                finally { ResumeThread(hThread); }
+            }
+            catch (Exception ex) { return "(native stack failed: " + ex.Message + ")"; }
+            finally
+            {
+                if (hThread != IntPtr.Zero) CloseHandle(hThread);
+                if (ctx != IntPtr.Zero) Marshal.FreeHGlobal(ctx);
+                if (frame != IntPtr.Zero) Marshal.FreeHGlobal(frame);
+            }
+
+            // Name the frames now that the thread runs again.
+            var sb = new System.Text.StringBuilder();
+            IntPtr sym = IntPtr.Zero;
+            try
+            {
+                var mods = new List<ProcessModule>();
+                try { foreach (ProcessModule m in Process.GetCurrentProcess().Modules) mods.Add(m); } catch { }
+                sym = Marshal.AllocHGlobal(88 + 256);
+                for (int i = 0; i < n; i++)
+                {
+                    ulong pc = pcs[i]; string mod = null; long off = 0;
+                    foreach (var m in mods)
+                    {
+                        long b = (long)m.BaseAddress, e = b + m.ModuleMemorySize;
+                        if ((long)pc >= b && (long)pc < e) { mod = m.ModuleName; off = (long)pc - b; break; }
+                    }
+                    string name = null;
+                    if (mod != null && _symReady)
+                    {
+                        for (int z = 0; z < 88 + 256; z++) Marshal.WriteByte(sym, z, 0);
+                        Marshal.WriteInt32(sym, 0, 88); Marshal.WriteInt32(sym, 80, 255);
+                        ulong disp;
+                        if (SymFromAddr(GetCurrentProcess(), pc, out disp, sym))
+                            name = Marshal.PtrToStringAnsi(sym + 84) + "+0x" + disp.ToString("x");
+                    }
+                    if (i > 0) sb.Append(" < ");
+                    sb.Append(mod != null ? (mod + "!" + (name ?? ("+0x" + off.ToString("x")))) : ("managed/other 0x" + pc.ToString("x")));
+                }
+            }
+            catch (Exception ex) { sb.Append(" (naming failed: " + ex.Message + ")"); }
+            finally { if (sym != IntPtr.Zero) Marshal.FreeHGlobal(sym); }
+            return sb.ToString();
+        }
+
+        private static string WctTypeName(int t)
+        {
+            switch (t)
+            {
+                case 1: return "CriticalSection"; case 2: return "SendMessage"; case 3: return "Mutex"; case 4: return "Alpc";
+                case 5: return "Com"; case 6: return "ThreadWait"; case 7: return "ProcessWait"; case 8: return "Thread";
+                case 9: return "ComActivation"; case 10: return "Unknown"; case 11: return "SocketIo"; case 12: return "SmbIo";
+                default: return "type" + t;
+            }
+        }
+
+        private static string WctStatusName(int s)
+        {
+            switch (s)
+            {
+                case 1: return "no access"; case 2: return "running"; case 3: return "BLOCKED"; case 4: return "pid only"; case 5: return "pid only rpcss";
+                case 6: return "owned"; case 7: return "not owned"; case 8: return "abandoned"; case 9: return "unknown"; case 10: return "error";
+                default: return "status" + s;
+            }
+        }
 
         public static void Start()
         {
@@ -2572,11 +2834,13 @@ namespace PlayniteGameOverlay
                     long now = Stopwatch.GetTimestamp();
                     double lateMs = (now - _last) * 1000.0 / Stopwatch.Frequency - 50;
                     _last = now;
+                    System.Threading.Interlocked.Exchange(ref _beat, now);
                     if (lateMs > 120)
                         Breadcrumb.Write("UiStall: UI thread was busy for ~" + lateMs.ToString("0") + " ms (" +
                             ((now - _started) / (double)Stopwatch.Frequency).ToString("0.0") + " s after startup)");
                 };
                 _timer.Start();
+                StartWatchdog();
             }
             catch { }
         }

@@ -32,6 +32,8 @@ namespace PlayniteGameOverlay
             InitializeComponent();
             Loaded += (_, __) =>
             {
+                // The GPU choice only exists on PCs with an integrated GPU AND an NVIDIA card.
+                try { GpuSettingsRow.Visibility = GpuHardware.HasIntegratedAndNvidia ? Visibility.Visible : Visibility.Collapsed; } catch { }
                 RefreshHotkeyButtonLabels();
                 HookPreview();
                 HookSmoothSliders();
@@ -245,7 +247,18 @@ namespace PlayniteGameOverlay
                             (string.Equals(e.PropertyName, nameof(OverlaySettings.AccentColor), StringComparison.Ordinal) ||
                              string.Equals(e.PropertyName, nameof(OverlaySettings.PanelBackgroundColor), StringComparison.Ordinal)))
                         {
-                            s.FollowPlayniteTheme = false;
+                            // Leaving Follow Playnite: keep the other color as it looks now.
+                            var shown = OverlayTheme.Compute(s, _previewCoverImagePath);
+                            _applyingPreset = true;
+                            try
+                            {
+                                if (e.PropertyName == nameof(OverlaySettings.AccentColor))
+                                    s.PanelBackgroundColor = OverlayTheme.ToHex(shown.Panel);
+                                else
+                                    s.AccentColor = OverlayTheme.ToHex(shown.Accent);
+                                s.FollowPlayniteTheme = false;
+                            }
+                            finally { _applyingPreset = false; }
                         }
 
                         if ((s.UseWindowsAccent || s.UseCoverAccent || s.FollowPlayniteTheme) &&
@@ -303,7 +316,8 @@ namespace PlayniteGameOverlay
 
         private static bool IsReservedPresetName(string name)
         {
-            return string.Equals(name, "Steam (default)", StringComparison.OrdinalIgnoreCase) ||
+            return string.Equals(name, "Default", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "Steam (default)", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "Steam Dark", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "Windows 11", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(name, "Dynamic (cover accent)", StringComparison.OrdinalIgnoreCase) ||
@@ -323,6 +337,8 @@ namespace PlayniteGameOverlay
             if (string.Equals(name, "Dynamic (cover accent)", StringComparison.OrdinalIgnoreCase))
                 return s.UseCoverAccent && !s.UseWindowsAccent && s.PanelGlassBorder &&
                     MatchesPanel(s, "#1A1D23", 1.0, 10);
+            if (string.Equals(name, "Default", StringComparison.OrdinalIgnoreCase))
+                return !s.UseWindowsAccent && !s.UseCoverAccent && s.PanelGlassBorder && Matches(s, "#E6E6E6", "#121212", 1.0, 10);
             if (string.Equals(name, "Steam (default)", StringComparison.OrdinalIgnoreCase))
                 return !s.UseWindowsAccent && !s.UseCoverAccent && s.PanelGlassBorder && Matches(s, "#66C0F4", "#1A1D23", 1.0, 10);
             if (string.Equals(name, "Steam Dark", StringComparison.OrdinalIgnoreCase))
@@ -356,15 +372,8 @@ namespace PlayniteGameOverlay
             if (saved != null) return saved.Name;
 
             if (BuiltInPresetMatches(s, "Follow Playnite")) return "Follow Playnite";
-            if (BuiltInPresetMatches(s, "Windows 11")) return "Windows 11";
+            if (BuiltInPresetMatches(s, "Default")) return "Default";
             if (BuiltInPresetMatches(s, "Dynamic (cover accent)")) return "Dynamic (cover accent)";
-            // Legacy: older installs without UseWindowsAccent still match Win11 by live accent hex.
-            if (!s.FollowPlayniteTheme && !s.UseWindowsAccent && !s.UseCoverAccent && s.PanelGlassBorder &&
-                (Matches(s, OverlayTheme.WindowsAccentHex(), "#202020", 1.0, 8) ||
-                 Matches(s, OverlayTheme.WindowsAccentHex(), "#202020", 0.94, 8)))
-                return "Windows 11";
-            if (BuiltInPresetMatches(s, "Steam (default)")) return "Steam (default)";
-            if (BuiltInPresetMatches(s, "Steam Dark")) return "Steam Dark";
             return "Custom";
         }
 
@@ -594,6 +603,20 @@ namespace PlayniteGameOverlay
             }
         }
 
+        // The pickers have no x:Name: the generated field would clash with the PlayniteGameOverlay class.
+        private static void ShowColorsInUse(DependencyObject parent, string accent, string panel)
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent))
+            {
+                if (child is ColorPickerButton picker)
+                {
+                    if (Equals(picker.Tag, "Accent")) picker.ShownHex = accent;
+                    else if (Equals(picker.Tag, "Panel")) picker.ShownHex = panel;
+                }
+                else if (child is DependencyObject element) ShowColorsInUse(element, accent, panel);
+            }
+        }
+
         private void UpdatePreview()
         {
             try
@@ -601,6 +624,8 @@ namespace PlayniteGameOverlay
                 var s = Settings;
                 if (s == null || PreviewPanel == null) return;
                 var t = OverlayTheme.Compute(s, _previewCoverImagePath);
+                // The swatches show the colors the panels are really drawn with.
+                ShowColorsInUse(this, OverlayTheme.ToHex(t.Accent), OverlayTheme.ToHex(t.Panel));
                 var accent = new System.Windows.Media.SolidColorBrush(t.Accent);
                 var panelBrush = OverlayTheme.CreatePanelBrush(t);
                 var radius = new CornerRadius(t.PanelRadius);
@@ -769,17 +794,18 @@ namespace PlayniteGameOverlay
                     s.PanelCornerRadius = 10;
                     s.PanelGlassStrength = 0.5;
                 }
-                else // Steam (default)
+                else // Default
                 {
                     s.PanelGlassBorder = true;
                     s.UseWindowsAccent = false;
                     s.FollowPlayniteTheme = false;
                     s.UseCoverAccent = false;
-                    s.AccentColor = "#66C0F4";
-                    s.PanelBackgroundColor = "#1A1D23";
+                    s.AccentColor = "#E6E6E6";
+                    s.PanelBackgroundColor = "#121212";
                     s.PanelOpacity = 1.0;
                     s.PanelCornerRadius = 10;
                     s.PanelGlassStrength = 0.5;
+                    s.BackdropDim = 0.15;
                 }
             }
             finally { _applyingPreset = false; }
@@ -794,13 +820,13 @@ namespace PlayniteGameOverlay
             s.UseWindowsAccent = false;
             s.UseCoverAccent = false;
             s.FollowPlayniteTheme = false;
-            s.AccentColor = "#66C0F4";
-            s.PanelBackgroundColor = "#1A1D23";
+            s.AccentColor = "#E6E6E6";
+            s.PanelBackgroundColor = "#121212";
             s.PanelOpacity = 1.0;
             s.PanelCornerRadius = 10;
             s.PanelGlassBorder = true;   // frosted panels are the default
             s.PanelGlassStrength = 0.5;
-            s.BackdropDim = 0;
+            s.BackdropDim = 0.15;
             s.CaptureCustomAppearance();
             _customPinned = false;
             SyncPresetCombo();
@@ -1185,6 +1211,28 @@ namespace PlayniteGameOverlay
                 return key.ToString();
 
             return key.ToString();
+        }
+
+        /// <summary>Opens the folder with the extension's logs (breadcrumbs.log, padgate.log, padgate-proxy.log).</summary>
+        private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string dir = PadGateLog.Directory();
+                System.IO.Directory.CreateDirectory(dir);
+                string first = null;
+                foreach (var name in new[] { "padgate.log", "breadcrumbs.log", "padgate-proxy.log" })
+                {
+                    string f = System.IO.Path.Combine(dir, name);
+                    if (System.IO.File.Exists(f)) { first = f; break; }
+                }
+                if (first != null) Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + first + "\"") { UseShellExecute = true });
+                else Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Could not open the log folder: " + ex.Message, "Game Overlay", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)

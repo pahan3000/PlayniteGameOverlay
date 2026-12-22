@@ -269,6 +269,28 @@ namespace PlayniteGameOverlay
             catch (Exception ex) { try { Breadcrumb.Write("Power plan apply failed: " + ex.Message); } catch { } }
         }
 
+        /// <summary>
+        /// Re-evaluate the plan for a game that is already running (settings changed mid-game).
+        /// Switches to the newly chosen plan, or puts the original plan back when the game no longer wants one.
+        /// </summary>
+        public static void ApplyLive(OverlaySettings s, Game game, string dataDir)
+        {
+            try
+            {
+                if (s == null || game == null) return;
+                Guid want = EffectivePlan(s, game.Id);
+                if (want == Guid.Empty)
+                {
+                    bool hadApplied;
+                    lock (Gate) { hadApplied = _applied != Guid.Empty; }
+                    if (hadApplied) RestoreAfterGame(dataDir);
+                    return;
+                }
+                ApplyForGame(s, game, dataDir);
+            }
+            catch (Exception ex) { try { Breadcrumb.Write("Power plan live apply failed: " + ex.Message); } catch { } }
+        }
+
         /// <summary>Put the previous plan back (only if nobody changed the plan while the game ran).</summary>
         public static void RestoreAfterGame(string dataDir)
         {
@@ -352,11 +374,12 @@ namespace PlayniteGameOverlay
                     if (id == null) return;
                     foreach (var g in games) settings.SetGamePowerPlan(g.Id, id);
                     try { save?.Invoke(); } catch { }
+                    try { LiveGameTuning.Reapply?.Invoke(); } catch { }   // apply now if the game is running
                 };
 
                 var stack = new StackPanel();
                 stack.Children.Add(textBlock(games.Count == 1 ? "Power plan for this game" : "Power plan for the selected games"));
-                var note = textBlock("Switched when the game starts, put back when it closes.");
+                var note = textBlock("Switched when the game starts (or right away if it is running), put back when it closes.");
                 note.FontSize = 12;
                 note.Margin = new Thickness(0, 3, 0, 0);
                 note.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
@@ -403,6 +426,7 @@ namespace PlayniteGameOverlay
             if (combo == null || s == null) return;
             var id = combo.SelectedValue as string;
             if (id != null) s.GamePowerPlan = id;
+            try { LiveGameTuning.Reapply?.Invoke(); } catch { }
         }
     }
 }

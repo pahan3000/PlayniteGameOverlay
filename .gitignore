@@ -361,3 +361,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# The pad gate DLLs are part of the source (the rules above would skip them)
+!PadGate/x64/
+!PadGate/x86/

@@ -254,6 +254,10 @@ namespace PlayniteGameOverlay
         /// </summary>
         private static readonly object NativeGate = new object();
 
+        // An access violation inside native SQLite skips normal catch blocks and closes Playnite;
+        // these attributes let it be caught here, so only the achievement list is lost.
+        [System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions]
+        [System.Security.SecurityCritical]
         public static List<AchievementData> LoadAchievements(
             string databasePath,
             string playniteGameId,
@@ -261,7 +265,17 @@ namespace PlayniteGameOverlay
         {
             // One native SQLite read at a time (game-start preload and overlay-open refresh can overlap).
             lock (NativeGate)
-                return LoadAchievementsCore(databasePath, playniteGameId, pluginDataRoot);
+            {
+                try
+                {
+                    return LoadAchievementsCore(databasePath, playniteGameId, pluginDataRoot);
+                }
+                catch (AccessViolationException ex)
+                {
+                    Logger.Error(ex, "Native SQLite crashed while reading achievements");
+                    return new List<AchievementData>();
+                }
+            }
         }
 
         private static List<AchievementData> LoadAchievementsCore(

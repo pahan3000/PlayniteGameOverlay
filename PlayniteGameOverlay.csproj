@@ -240,6 +240,7 @@
     <Compile Include="OverlayTheme.cs" />
     <Compile Include="AppearancePalette.cs" />
     <Compile Include="ColorPickerButton.cs" />
+    <Compile Include="SharpIconConverter.cs" />
     <Compile Include="OverlaySettingsView.xaml.cs">
       <DependentUpon>OverlaySettingsView.xaml</DependentUpon>
     </Compile>
@@ -259,6 +260,8 @@
     <Compile Include="OverlayGameMode.cs" />
     <Compile Include="FpsLimiterSettingsSync.cs" />
     <Compile Include="FpsLimiterBridge.cs" />
+    <Compile Include="GameActivityBridge.cs" />
+    <Compile Include="GameNameResolver.cs" />
     <Compile Include="GameAudioSession.cs" />
     <Compile Include="SmoothSlider.cs" />
     <Compile Include="MasterVolumeProfiles.cs" />
@@ -274,6 +277,9 @@
     <Compile Include="UpdateChecker.cs" />
     <Compile Include="PowerPlan.cs" />
     <Compile Include="CpuAffinity.cs" />
+    <Compile Include="PadGate.cs" /> <!-- pad-gate -->
+    <Compile Include="GpuDefault.cs" />
+    <Compile Include="NvDrs.cs" />
     <Compile Include="UnrealPause.cs" />
     <Compile Include="SonyHidGuidePoller.cs" />
     <Compile Include="DesktopControllerNav.cs" />
@@ -285,6 +291,15 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <None Include="packages.config" />
+    <None Include="PadGate\x86\padgate.dll"><Link>PadGate\x86\padgate.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x64\padgate.dll"><Link>PadGate\x64\padgate.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x86\padgate_1_3.dll"><Link>PadGate\x86\padgate_1_3.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x86\padgate_1_4.dll"><Link>PadGate\x86\padgate_1_4.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x86\padgate_9_1_0.dll"><Link>PadGate\x86\padgate_9_1_0.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x64\padgate_1_3.dll"><Link>PadGate\x64\padgate_1_3.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x64\padgate_1_4.dll"><Link>PadGate\x64\padgate_1_4.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x64\padgate_9_1_0.dll"><Link>PadGate\x64\padgate_9_1_0.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
+    <None Include="PadGate\x64\SDL3_wrapper.dll"><Link>PadGate\x64\SDL3_wrapper.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None> <!-- pad-gate -->
   </ItemGroup>
   <ItemGroup>
     <None Include="Localization\*.xaml">

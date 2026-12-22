@@ -62,3 +62,22 @@ Packages:
     PackageUrl: https://github.com/jonosellier/PlayniteGameOverlay/releases/download/v0.4.5/PlayniteGameOverlay_fc75626e-ec69-4287-972a-b86298555ebb_0_4_5.pext
     Changelog:
       - Fixed Cover art aspect ratio settings not being reflected in the UI (Thanks OddEyes!)
+  - Version: 1.0.4
+    RequiredApiVersion: 6.12.0.0
+    ReleaseDate: 2026-12-22
+    PackageUrl: https://github.com/pahan3000/PlayniteGameOverlay/releases/download/1.0.4/PlayniteGameOverlay_fc75626e-ec69-4287-972a-b86298555ebb_1_0_4.pext
+    Changelog:
+      - 'Option to block controller input to the game while the overlay is open (experimental, can be turned off per game)'
+      - 'Option to disable controller rumble'
+      - 'Run all games on the NVIDIA GPU (PCs with integrated graphics), through Windows settings, the NVIDIA Control Panel or both'
+      - 'Better save and config folder detection for RecompNite games, recomps and unofficial ports'
+      - 'Local games get their real titles from game files'
+      - 'Paused time is passed on to GameActivity'
+      - 'Redesigned desktop achievement view with global stats, sorting, filtering and search'
+      - 'New pin icon and sharper achievement icons'
+      - 'Clicking the dimmed background closes the overlay'
+      - 'Alt+Tab with the overlay open switching to the game itself'
+      - 'Achievement list flickering when reopening the overlay'
+      - 'Exit game button press reaching the game'
+      - 'Steam friends window getting stuck behind the overlay'
+      - 'Possible freezes and a possible crash when reading achievements'

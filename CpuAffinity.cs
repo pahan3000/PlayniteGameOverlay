@@ -27,7 +27,7 @@ namespace PlayniteGameOverlay
         public bool CpuAffinityEnabled
         {
             get => _cpuAffinityEnabled;
-            set => SetValue(ref _cpuAffinityEnabled, value);
+            set { SetValue(ref _cpuAffinityEnabled, value); try { LiveGameTuning.Reapply?.Invoke(); } catch { } }
         }
 
         /// <summary>Bit n = logical CPU n is allowed. 0 = all cores.</summary>
@@ -86,10 +86,18 @@ namespace PlayniteGameOverlay
         }
     }
 
+    /// <summary>Set by the plugin: re-applies power plan + CPU affinity to the game that is running right now.</summary>
+    public static class LiveGameTuning
+    {
+        public static Action Reapply;
+    }
+
     // ---- applying the mask -------------------------------------------------------------------
     public static class CpuAffinity
     {
         private static int _generation;
+        private static readonly HashSet<int> LimitedPids = new HashSet<int>();   // processes we restricted (so we can lift it again)
+        private static readonly int[] LivePassDelaysSeconds = { 0, 2, 6 };
         private static readonly int[] PassDelaysSeconds = { 1, 4, 10, 25, 60 };
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -223,6 +231,7 @@ namespace PlayniteGameOverlay
                 {
                     foreach (var g in games) settings.SetGameCpuAffinity(g.Id, v);
                     try { save?.Invoke(); } catch { }
+                    try { LiveGameTuning.Reapply?.Invoke(); } catch { }   // apply now if the game is running
                 };
                 Action<ulong> storeMask = m => store(m == AllMask ? "all" : m.ToString());
 
@@ -261,7 +270,7 @@ namespace PlayniteGameOverlay
 
                 var stack = new StackPanel();
                 stack.Children.Add(textBlock(games.Count == 1 ? "CPU cores for this game" : "CPU cores for the selected games"));
-                var note = textBlock("On = the game may use that core. Applied a few seconds after it starts.");
+                var note = textBlock("On = the game may use that core. Applied a few seconds after it starts, or right away if it is running.");
                 note.FontSize = 12;
                 note.TextWrapping = TextWrapping.Wrap;
                 note.Margin = new Thickness(0, 3, 0, 0);
@@ -303,12 +312,61 @@ namespace PlayniteGameOverlay
                             if (p == null || p.HasExited || WindowHelper.IsProtectedProcess(p.Id)) continue;
                             if ((unchecked((ulong)(long)p.ProcessorAffinity) & AllMask) == want) { done.Add(p.Id); continue; }
                             p.ProcessorAffinity = (IntPtr)unchecked((long)want);
+                            lock (LimitedPids) LimitedPids.Add(p.Id);
                             if (done.Add(p.Id))
                                 Breadcrumb.Write("CPU affinity 0x" + want.ToString("X") + " set for " + game.Name + " (" + p.ProcessName + ")");
                         }
                         catch (Exception ex)
                         {
                             try { Breadcrumb.Write("CPU affinity failed for " + game.Name + ": " + ex.Message); } catch { }
+                        }
+                    }
+                });
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Settings changed while the game is running: apply the new mask right away,
+        /// or lift the limit again if the game should now use every core.
+        /// </summary>
+        public static void ApplyLive(OverlaySettings s, Game game, int startedPid, Func<Game, int?, Process> finder)
+        {
+            try
+            {
+                if (s == null || game == null || finder == null || !game.IsRunning) return;
+                ulong want = EffectiveMask(s, game.Id);
+                int gen = Interlocked.Increment(ref _generation);
+
+                Task.Run(async () =>
+                {
+                    int waited = 0;
+                    foreach (int at in LivePassDelaysSeconds)
+                    {
+                        if (at > waited) await Task.Delay((at - waited) * 1000).ConfigureAwait(false);
+                        waited = at;
+                        if (gen != Volatile.Read(ref _generation)) return;
+                        try
+                        {
+                            if (!game.IsRunning) return;
+                            Process p = finder(game, startedPid > 0 ? (int?)startedPid : null);
+                            if (p == null || p.HasExited || WindowHelper.IsProtectedProcess(p.Id)) continue;
+                            ulong target = want == 0 ? AllMask : want;
+                            ulong current = unchecked((ulong)(long)p.ProcessorAffinity) & AllMask;
+                            if (want == 0)
+                            {
+                                // only undo a limit that we (or a previous setting) put on it
+                                bool ours; lock (LimitedPids) ours = LimitedPids.Remove(p.Id);
+                                if (!ours || current == AllMask) continue;
+                            }
+                            else lock (LimitedPids) LimitedPids.Add(p.Id);
+                            if (current == target) continue;
+                            p.ProcessorAffinity = (IntPtr)unchecked((long)target);
+                            Breadcrumb.Write("CPU affinity 0x" + target.ToString("X") + " set live for " + game.Name + " (" + p.ProcessName + ") - " + Describe(want));
+                        }
+                        catch (Exception ex)
+                        {
+                            try { Breadcrumb.Write("CPU affinity live apply failed for " + game.Name + ": " + ex.Message); } catch { }
                         }
                     }
                 });
@@ -372,6 +430,7 @@ namespace PlayniteGameOverlay
             foreach (var b in _cpuCoreBoxes)
                 if (b.IsChecked == true) mask |= 1UL << (int)b.Tag;
             s.CpuAffinityMask = mask == CpuAffinity.AllMask ? 0UL : mask;
+            try { LiveGameTuning.Reapply?.Invoke(); } catch { }
         }
 
         private void SetCpuCores(ulong mask)

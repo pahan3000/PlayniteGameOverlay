@@ -86,6 +86,9 @@ namespace PlayniteGameOverlay
         private readonly DispatcherTimer _timer;
         private readonly Func<bool> _isEnabled;
         private bool _hidden;
+
+        /// <summary>True while the cursor is hidden because the pad is in use. Overlay code reads this so it does not bring the cursor back (or warp it) when the overlay is opened with the controller.</summary>
+        public static volatile bool IsHidden;
         private int _lastX = int.MinValue;
         private int _lastY = int.MinValue;
         private bool _started;
@@ -161,6 +164,7 @@ namespace PlayniteGameOverlay
             }
             catch { }
             _hidden = false;
+            IsHidden = false;
             CapturePos();
         }
 
@@ -186,6 +190,7 @@ namespace PlayniteGameOverlay
             }
             catch { }
             _hidden = true;
+            IsHidden = true;
             CapturePos();
         }
 
