@@ -9,21 +9,35 @@ It also adds a set of quality-of-life tools to Playnite itself: faster game laun
 
 ## Screenshots
 
-**In-game overlay**
+<table>
+  <tr>
+    <th width="50%">In-game overlay</th>
+    <th width="50%">Achievements</th>
+  </tr>
+  <tr>
+    <td><img width="100%" alt="In-game overlay" src="screenshots/overlay.png" /></td>
+    <td><img width="100%" alt="Achievements list" src="screenshots/achievements.png" /></td>
+  </tr>
+</table>
 
-![In-game overlay](screenshots/overlay.png)
+<details>
+<summary><b>Settings screenshots</b></summary>
+<br>
 
-**Achievements**
+<table>
+  <tr>
+    <th width="33%">General</th>
+    <th width="33%">Appearance (live preview)</th>
+    <th width="33%">Overlay buttons</th>
+  </tr>
+  <tr valign="top">
+    <td><img width="100%" alt="General settings" src="screenshots/settings-general.png" /></td>
+    <td><img width="100%" alt="Appearance settings" src="screenshots/appearance.png" /></td>
+    <td><img width="100%" alt="Overlay buttons settings" src="screenshots/buttons.png" /></td>
+  </tr>
+</table>
 
-![Achievements list](screenshots/achievements.png)
-
-**Settings**
-
-| General | Appearance (with live preview) |
-| --- | --- |
-| ![General settings](screenshots/settings-general.png) | ![Appearance settings](screenshots/appearance.png) |
-
-![Overlay buttons settings](screenshots/buttons.png)
+</details>
 
 ---
 
