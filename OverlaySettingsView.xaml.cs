@@ -34,6 +34,7 @@ namespace PlayniteGameOverlay
             {
                 // The GPU choice only exists on PCs with an integrated GPU AND an NVIDIA card.
                 try { GpuSettingsRow.Visibility = GpuHardware.HasIntegratedAndNvidia ? Visibility.Visible : Visibility.Collapsed; } catch { }
+                FillVramPresets(); // vram-presets
                 RefreshHotkeyButtonLabels();
                 HookPreview();
                 HookSmoothSliders();
@@ -1010,6 +1011,44 @@ namespace PlayniteGameOverlay
             if (_capturingSlot == "PrintScreenRemap") HotkeysLayout.WatchFunctionKeys(() => _capturingSlot == "PrintScreenRemap", () => Settings, () => CancelCapture(restoreLabel: true)); // hotkeys-layout
             btn.Focus();
             e.Handled = true;
+        }
+
+        private void FillVramPresets() // vram-presets
+        {
+            try
+            {
+                var card = GpuInfo.Dedicated;
+                VramCardText.Text = card == null ? "No dedicated graphics card found."
+                    : "Graphics card: " + card + (card.Nvidia ? "" : ". The budget override needs an NVIDIA card.");
+                if (VramPresetBox.Items.Count == 0)
+                {
+                    foreach (var mb in GpuInfo.Presets()) VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = (mb / 1024) + " GB", Tag = mb });
+                    VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "Custom" });
+                }
+                ShowVramPreset();
+            }
+            catch { }
+        }
+
+        private void ShowVramPreset()
+        {
+            if (VramPresetBox.Items.Count == 0) return;
+            int mb;
+            int.TryParse(VramMbBox.Text, out mb);
+            object match = VramPresetBox.Items[VramPresetBox.Items.Count - 1];
+            foreach (System.Windows.Controls.ComboBoxItem item in VramPresetBox.Items)
+                if (item.Tag is int && (int)item.Tag == mb) match = item;
+            VramPresetBox.SelectedItem = match;
+        }
+
+        private void VramMb_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => ShowVramPreset();
+
+        private void VramPreset_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            var item = VramPresetBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
+            if (!(item?.Tag is int) || VramMbBox.Text == item.Tag.ToString()) return;
+            VramMbBox.Text = item.Tag.ToString();
+            VramMbBox.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
         }
 
         private void VramLogFolder_Click(object sender, System.Windows.RoutedEventArgs e) // vram-log

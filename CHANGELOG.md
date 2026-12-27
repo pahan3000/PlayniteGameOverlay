@@ -3,6 +3,7 @@
 ## Unreleased
 
 - VRAM budget override (Settings > Advanced and per game)
+- VRAM presets for your graphics card; the dedicated GPU is shown, not the integrated one
 - Optional VRAM guard for any GPU (Settings > Advanced)
 - Optional VRAM log, one CSV per game session (Settings > Advanced)
 

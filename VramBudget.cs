@@ -223,9 +223,16 @@ namespace PlayniteGameOverlay
                 status.Margin = new Thickness(0, 8, 0, 0);
                 status.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
 
+                var card = GpuInfo.Dedicated;
+                var cardText = textBlock(card == null ? "No dedicated graphics card found." : "Graphics card: " + card);
+                cardText.TextWrapping = TextWrapping.Wrap;
+                var preset = new ComboBox { Width = 130, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0), IsEnabled = on };
+                foreach (var size in GpuInfo.Presets())
+                    preset.Items.Add(new ComboBoxItem { Content = (size / 1024) + " GB", Tag = size, IsSelected = size == current });
+
                 Action apply = () =>
                 {
-                    global.IsEnabled = enable.IsChecked == true;
+                    global.IsEnabled = preset.IsEnabled = enable.IsChecked == true;
                     box.IsEnabled = enable.IsChecked == true && global.IsChecked != true;
                     int mb = 0;
                     if (global.IsChecked != true && int.TryParse(box.Text, out mb)) mb = Math.Max(1024, mb);
@@ -245,6 +252,16 @@ namespace PlayniteGameOverlay
                     status.Text = games.Count == 1 ? lines[0] : "Applied to " + games.Count + " games.";
                     try { save(); } catch { }
                 };
+                preset.SelectionChanged += (a, e) =>
+                {
+                    var item = preset.SelectedItem as ComboBoxItem;
+                    if (item == null) return;
+                    box.Text = item.Tag.ToString();
+                    global.IsChecked = false;
+                    apply();
+                };
+                global.Click += (a, e) => { if (global.IsChecked == true) preset.SelectedItem = null; };
+                box.LostFocus += (a, e) => preset.SelectedItem = preset.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag.ToString() == box.Text);
                 enable.Click += (a, e) => apply();
                 global.Click += (a, e) => apply();
                 box.LostFocus += (a, e) => apply();
@@ -252,7 +269,7 @@ namespace PlayniteGameOverlay
                 box.IsEnabled = on && current > 0;
 
                 var stack = new StackPanel();
-                foreach (var el in new UIElement[] { enable, global, box }) stack.Children.Add(el);
+                foreach (var el in new UIElement[] { cardText, enable, global, preset, box }) stack.Children.Add(el);
                 if (games.Count == 1)
                 {
                     var pick = new Button { Content = "Pick game exe...", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
