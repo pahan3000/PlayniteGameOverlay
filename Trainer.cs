@@ -85,22 +85,57 @@ Alt+Num 5|AI Speed|0.5
 Alt+Num 6|Game Speed|2.5
 Alt+Num 7|FOV|100";
 
+        private static readonly Dictionary<string, byte> NavigationKeys = new Dictionary<string, byte>
+        {
+            { "pageup", 0x21 }, { "pagedown", 0x22 }, { "end", 0x23 }, { "home", 0x24 }, { "insert", 0x2D }, { "delete", 0x2E }
+        };
+
+        /// <summary>The "Num 1 – God Mode" lines of a FLiNG trainer page, as "hotkey|name|default" lines.</summary>
+        public static List<string> ParseOptions(string html)
+        {
+            var text = Regex.Replace(html ?? "", @"<(br|/p|/li|/div|/tr|/h\d)\b[^>]*>", "\n", RegexOptions.IgnoreCase);
+            text = System.Net.WebUtility.HtmlDecode(Regex.Replace(text, "<[^>]*>", "")).Replace('\u00A0', ' ');
+            var line = new Regex(@"^[\s•]*((?:(?:Ctrl|Alt|Shift)\s*\+\s*)*(?:Num(?:pad)?\s*[0-9.+\-*/]|F1[0-2]|F[1-9]|Home|End|Insert|Delete|PageUp|PageDown))\s*[\u2013\u2014-]\s*(\S.*?)\s*$",
+                RegexOptions.IgnoreCase);
+            var found = new List<string>();
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in text.Split('\n'))
+            {
+                var m = line.Match(row);
+                if (!m.Success) continue;
+                var keys = m.Groups[1].Value;
+                var name = m.Groups[2].Value.Replace("|", "/");
+                if (name.Length > 60 || KeyCodes(keys) == null || !used.Add(keys.Replace(" ", ""))) continue;
+                // a value to remember, for the multipliers and speeds
+                bool number = name.IndexOf("Multiplier", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Speed", StringComparison.OrdinalIgnoreCase) >= 0;
+                found.Add(keys + "|" + name + (number ? "|2" : ""));
+            }
+            return found;
+        }
+
         /// <summary>Virtual keys for a hotkey, modifiers first; null for a key this panel does not know.</summary>
         public static List<byte> KeyCodes(string text)
         {
-            var rest = (text ?? "").Replace(" ", "").ToLowerInvariant();
+            var rest = (text ?? "").Replace(" ", "").ToLowerInvariant().Replace("numpad", "num");
             var codes = new List<byte>();
             if (rest.StartsWith("ctrl+")) { codes.Add(0x11); rest = rest.Substring(5); }
             if (rest.StartsWith("alt+")) { codes.Add(0x12); rest = rest.Substring(4); }
-            if (!rest.StartsWith("num")) return null;
-            rest = rest.Substring(3);
-            if (rest.Length != 1) return null;
-            if (rest[0] >= '0' && rest[0] <= '9') codes.Add((byte)(0x60 + (rest[0] - '0')));
-            else if (rest == ".") codes.Add(0x6E);
-            else if (rest == "+") codes.Add(0x6B);
-            else if (rest == "-") codes.Add(0x6D);
-            else if (rest == "*") codes.Add(0x6A);
-            else if (rest == "/") codes.Add(0x6F);
+            if (rest.StartsWith("shift+")) { codes.Add(0x10); rest = rest.Substring(6); }
+            int f;
+            byte named;
+            if (rest.Length > 1 && rest[0] == 'f' && int.TryParse(rest.Substring(1), out f) && f >= 1 && f <= 12) codes.Add((byte)(0x6F + f));
+            else if (NavigationKeys.TryGetValue(rest, out named)) codes.Add(named);
+            else if (rest.Length == 4 && rest.StartsWith("num"))
+            {
+                char c = rest[3];
+                if (c >= '0' && c <= '9') codes.Add((byte)(0x60 + (c - '0')));
+                else if (c == '.') codes.Add(0x6E);
+                else if (c == '+') codes.Add(0x6B);
+                else if (c == '-') codes.Add(0x6D);
+                else if (c == '*') codes.Add(0x6A);
+                else if (c == '/') codes.Add(0x6F);
+                else return null;
+            }
             else return null;
             return codes;
         }
@@ -144,9 +179,12 @@ Alt+Num 7|FOV|100";
             if (info != null) try { WriteConfig(DirFor(game), info.Exe, auto); } catch { }
         }
 
+        /// <summary>Drops the downloaded page's list; it belongs to the trainer that was downloaded.</summary>
+        public static void ForgetList(Guid game) { try { File.Delete(FileFor(game, ".fling")); } catch { } }
+
         public static void Remove(Guid game)
         {
-            try { Directory.Delete(DirFor(game), true); } catch (Exception ex) { Breadcrumb.Write("Trainer: could not remove: " + ex.Message); }
+            try { Directory.Delete(DirFor(game), true); ForgetList(game); } catch (Exception ex) { Breadcrumb.Write("Trainer: could not remove: " + ex.Message); }
         }
 
         /// <summary>Takes a bare .exe or a .zip / .rar / .7z. The old trainer is only replaced when the new one unpacked.</summary>
@@ -247,7 +285,9 @@ Alt+Num 7|FOV|100";
                 if (page == null) throw new Exception("No FLiNG trainer named exactly \u201C" + title + "\u201D. Use Find on FLiNG and Import");
 
                 Fetch(page, search, html);
-                var link = Links(File.ReadAllText(html), Site + "downloads/").FirstOrDefault().Key; // newest first
+                var pageText = File.ReadAllText(html);
+                var options = ParseOptions(pageText);
+                var link = Links(pageText, Site + "downloads/").FirstOrDefault().Key; // newest first
                 if (link == null) throw new Exception("No download on FLiNG's page. Use Find on FLiNG and Import");
 
                 var raw = IOPath.Combine(work, "file");
@@ -261,6 +301,8 @@ Alt+Num 7|FOV|100";
                 var file = IOPath.Combine(work, "FLiNG Trainer" + ext);
                 File.Move(raw, file);
                 Import(game, file);
+                if (options.Count > 0) File.WriteAllLines(FileFor(game, ".fling"), options);
+                else File.Delete(FileFor(game, ".fling"));
             }
             finally { try { Directory.Delete(work, true); } catch { } }
         }
@@ -309,7 +351,12 @@ Alt+Num 7|FOV|100";
             var found = new List<Cheat>();
             if (Folder == null || game == Guid.Empty) return found;
             string text = null;
-            try { if (File.Exists(FileFor(game, ".options"))) text = File.ReadAllText(FileFor(game, ".options")); } catch { }
+            try
+            {
+                foreach (var kind in new[] { ".options", ".fling" })
+                    if (text == null && File.Exists(FileFor(game, kind))) text = File.ReadAllText(FileFor(game, kind));
+            }
+            catch { }
             if (text == null && (title ?? "").IndexOf("cronos", StringComparison.OrdinalIgnoreCase) >= 0) text = Cronos;
             if (text == null) return found;
             foreach (var line in text.Split('\n'))
@@ -390,11 +437,13 @@ Alt+Num 7|FOV|100";
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
 
+        private static uint Extended(byte vk) => vk == 0x6F || NavigationKeys.ContainsValue(vk) ? 1u : 0u;
+
         private static void Press(List<byte> codes)
         {
-            foreach (var vk in codes) keybd_event(vk, (byte)MapVirtualKey(vk, 0), 0, UIntPtr.Zero);
+            foreach (var vk in codes) keybd_event(vk, (byte)MapVirtualKey(vk, 0), Extended(vk), UIntPtr.Zero);
             Thread.Sleep(100);
-            for (int i = codes.Count - 1; i >= 0; i--) keybd_event(codes[i], (byte)MapVirtualKey(codes[i], 0), 2, UIntPtr.Zero);
+            for (int i = codes.Count - 1; i >= 0; i--) keybd_event(codes[i], (byte)MapVirtualKey(codes[i], 0), 2 | Extended(codes[i]), UIntPtr.Zero);
         }
 
         /// <summary>After the overlay closed: presses the hotkeys that make the trainer match what is saved.</summary>
@@ -552,6 +601,7 @@ Alt+Num 7|FOV|100";
             var title = ViewModel.GameTitle;
             var info = Trainer.Get(game);
             bool busy = Trainer.Downloading(game);
+            _cheats = Trainer.List(game, title);
             Trainer.Load(game, _cheatsOn, _cheatValues);
             _trainerStatus.Text = message ?? (busy ? "Downloading..."
                 : info == null ? "No trainer downloaded for this game."
@@ -591,7 +641,7 @@ Alt+Num 7|FOV|100";
                     Hide();
                     var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Trainer|*.exe;*.zip;*.rar;*.7z" };
                     if (dialog.ShowDialog() != true) return;
-                    try { Trainer.Import(game, dialog.FileName); }
+                    try { Trainer.Import(game, dialog.FileName); Trainer.ForgetList(game); }
                     catch (Exception ex) { MessageBox.Show(ex.Message, "Trainer"); }
                 });
             }
