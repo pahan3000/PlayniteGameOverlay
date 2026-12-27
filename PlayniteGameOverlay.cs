@@ -4064,7 +4064,7 @@ namespace PlayniteGameOverlay
             if (RecompLauncherAchievements.IsRecompNiteGame(stopped))
                 System.Threading.Tasks.Task.Run(() => SyncRecompAchievements(stopped, true));
             Breadcrumb.Write("OnGameStopped " + (args?.Game?.Name ?? "?"));
-            Trainer.GameStopped(); // trainer
+            Trainer.GameStopped(args?.Game?.Id ?? Guid.Empty); // trainer
             PadGate.GameIsGated = false; // pad-gate
             long ignoredLinkLaunchGuard;
             _linkLaunchGuards.TryRemove(args?.Game?.Id ?? Guid.Empty, out ignoredLinkLaunchGuard);

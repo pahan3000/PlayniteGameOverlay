@@ -415,7 +415,41 @@ Alt+Num 7|FOV|100";
             }
         }
 
-        public static void GameStopped() { Interlocked.Increment(ref _startGeneration); }
+        public static void GameStopped(Guid game)
+        {
+            Interlocked.Increment(ref _startGeneration);
+            Task.Run(() => Close(game));
+        }
+
+        /// <summary>Closes this game's trainer. It usually runs as administrator, so ending it may need the same.</summary>
+        private static void Close(Guid game)
+        {
+            try
+            {
+                var info = Get(game);
+                if (info == null) return;
+                bool denied = false;
+                foreach (var p in Process.GetProcessesByName(IOPath.GetFileNameWithoutExtension(info.Exe)))
+                {
+                    using (p)
+                    {
+                        try { p.Kill(); }
+                        catch (System.ComponentModel.Win32Exception) { denied = true; }
+                        catch (InvalidOperationException) { } // already gone
+                    }
+                }
+                if (!denied) return;
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = IOPath.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                    Arguments = "/F /IM \"" + IOPath.GetFileName(info.Exe) + "\"",
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+            }
+            catch (Exception ex) { try { Breadcrumb.Write("Trainer close: " + ex.Message); } catch { } }
+        }
 
         /// <summary>The "Trainer" section of a game's settings window: the same choices as the overlay's panel.</summary>
         public static void AddPerGameSection(Panel panel, List<Game> games, OverlaySettings s, Window window, Func<string, string, FrameworkElement, Expander> makeSection, Func<FrameworkElement, Border> makeRow, Func<string, TextBlock> textBlock)
