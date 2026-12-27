@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Cheat switches for every game: the list is read from the trainer's FLiNG page on Download / Update
+- Trainer section in each game's settings window
 - Optional Trainer button: download a FLiNG trainer for the game, start it (also with the game), import or remove it
 - Trainer panel in the overlay: switches a running FLiNG trainer and remembers switches and values per game (Cronos built in)
 - VRAM budget override (Settings > Advanced and per game), loaded as a proxy DLL under a free name (dxgi, version, winmm or winhttp)

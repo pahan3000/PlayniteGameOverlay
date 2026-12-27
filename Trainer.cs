@@ -20,6 +20,8 @@ using ScrollViewer = System.Windows.Controls.ScrollViewer;
 using ScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility;
 using StackPanel = System.Windows.Controls.StackPanel;
 using TextBlock = System.Windows.Controls.TextBlock;
+using Expander = System.Windows.Controls.Expander;
+using Game = Playnite.SDK.Models.Game;
 using IOPath = System.IO.Path;
 using File = System.IO.File;
 using Directory = System.IO.Directory;
@@ -343,6 +345,95 @@ Alt+Num 7|FOV|100";
 
         public static void GameStopped() { Interlocked.Increment(ref _startGeneration); }
 
+        /// <summary>The "Trainer" section of a game's settings window: the same choices as the overlay's panel.</summary>
+        public static void AddPerGameSection(Panel panel, List<Game> games, OverlaySettings s, Window window, Func<string, string, FrameworkElement, Expander> makeSection, Func<FrameworkElement, Border> makeRow, Func<string, TextBlock> textBlock)
+        {
+            try
+            {
+                if (panel == null || games == null || games.Count != 1 || s?.ShowTrainerButton != true || Folder == null) return;
+                window.Resources["TrainerIconGeometry"] = System.Windows.Media.Geometry.Parse("M13,2 L4,14 L11,14 L10,22 L20,9 L13,9 Z");
+                var game = games[0].Id;
+                var title = games[0].Name;
+                var stack = new StackPanel();
+                Action<string> fill = null;
+                fill = message =>
+                {
+                    stack.Children.Clear();
+                    var info = Get(game);
+                    bool busy = Downloading(game);
+                    var status = textBlock(message ?? (busy ? "Downloading..." : info == null ? "No trainer downloaded for this game." : IOPath.GetFileNameWithoutExtension(info.Exe)));
+                    status.TextWrapping = TextWrapping.Wrap;
+                    stack.Children.Add(status);
+
+                    if (info != null)
+                    {
+                        var auto = new System.Windows.Controls.CheckBox { Content = "Start with the game", IsChecked = info.Auto, Margin = new Thickness(0, 8, 0, 0) };
+                        auto.Click += (a, e) => SetAuto(game, auto.IsChecked == true);
+                        stack.Children.Add(auto);
+                    }
+
+                    var buttons = new System.Windows.Controls.WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+                    Action<string, Action<Button>> add = (text, click) =>
+                    {
+                        var b = new Button { Content = text, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 10, 8) };
+                        b.Click += (a, e) => click(b);
+                        buttons.Children.Add(b);
+                    };
+                    if (!busy)
+                    {
+                        add(info == null ? "Download from FLiNG" : "Update from FLiNG", b =>
+                        {
+                            StartDownload(game, title, error => window.Dispatcher.BeginInvoke(new Action(() => fill(error ?? "Trainer ready."))));
+                            fill(null);
+                        });
+                        add("Find on FLiNG", b => { try { Process.Start(new ProcessStartInfo { FileName = SearchUrl(title), UseShellExecute = true }); } catch { } });
+                        add("Import file...", b =>
+                        {
+                            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Trainer|*.exe;*.zip;*.rar;*.7z" };
+                            if (dialog.ShowDialog() != true) return;
+                            try { Import(game, dialog.FileName); ForgetList(game); fill(null); }
+                            catch (Exception ex) { fill(ex.Message); }
+                        });
+                    }
+                    if (info != null && !busy)
+                    {
+                        add("Start trainer", b => Start(game));
+                        add("Remove trainer", b =>
+                        {
+                            if ((string)b.Content != "Press again to remove") { b.Content = "Press again to remove"; return; }
+                            Remove(game);
+                            fill(null);
+                        });
+                    }
+                    stack.Children.Add(buttons);
+
+                    var cheats = List(game, title);
+                    if (cheats.Count == 0) return;
+                    var on = new HashSet<string>();
+                    var values = new Dictionary<string, double>();
+                    Load(game, on, values);
+                    var note = textBlock("Cheats are switched when the overlay closes.");
+                    note.FontSize = 12;
+                    note.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
+                    stack.Children.Add(note);
+                    foreach (var cheat in cheats)
+                    {
+                        var box = new System.Windows.Controls.CheckBox { Content = cheat.Name, IsChecked = on.Contains(cheat.Keys), Margin = new Thickness(0, 6, 0, 0) };
+                        box.Click += (a, e) =>
+                        {
+                            Load(game, on, values); // the overlay may have changed it meanwhile
+                            if (box.IsChecked == true) on.Add(cheat.Keys); else on.Remove(cheat.Keys);
+                            Save(game, on, values);
+                        };
+                        stack.Children.Add(box);
+                    }
+                };
+                fill(null);
+                panel.Children.Add(makeSection("Trainer", "TrainerIconGeometry", makeRow(stack)));
+            }
+            catch (Exception ex) { try { Breadcrumb.Write("Trainer section failed: " + ex.Message); } catch { } }
+        }
+
         private static string FileFor(Guid game, string extension) => IOPath.Combine(Folder, game + extension);
 
         /// <summary>trainer\&lt;game id&gt;.options ("hotkey|name|default" per line) wins; Cronos is built in.</summary>
@@ -510,7 +601,21 @@ Alt+Num 7|FOV|100";
                 {
                     var actions = CloseGameButton.Parent as Panel;
                     if (actions == null) return;
-                    _trainerButton = TrainerStyledButton("Trainer", 70, 20);
+                    _trainerButton = TrainerStyledButton("", 70, 20);
+                    _trainerButton.Padding = new Thickness(20, 10, 20, 10); // as the buttons around it
+                    var icon = new System.Windows.Shapes.Path
+                    {
+                        Data = System.Windows.Media.Geometry.Parse("M13,2 L4,14 L11,14 L10,22 L20,9 L13,9 Z"),
+                        Width = 18,
+                        Height = 18,
+                        Stretch = System.Windows.Media.Stretch.Uniform,
+                        Margin = new Thickness(2, 0, 17, 0)
+                    };
+                    icon.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding("Foreground") { Source = _trainerButton });
+                    var label = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+                    label.Children.Add(icon);
+                    label.Children.Add(new TextBlock { Text = "Trainer", VerticalAlignment = VerticalAlignment.Center });
+                    _trainerButton.Content = label;
                     _trainerButton.Margin = new Thickness(0, 0, 0, 20);
                     _trainerButton.Click += (s, e) => OpenTrainerPanel();
                     actions.Children.Insert(actions.Children.IndexOf(CloseGameButton), _trainerButton);

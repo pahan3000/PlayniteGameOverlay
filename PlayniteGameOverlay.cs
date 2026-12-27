@@ -3251,6 +3251,7 @@ namespace PlayniteGameOverlay
             CpuAffinity.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // cpu-affinity
             VramBudget.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // vram-budget
             PadGate.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // pad-gate
+            Trainer.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock); // trainer
 
             if (games.Count == 1 && _completeUninstall != null && _completeUninstall.ShouldOfferButton(games[0]))
             {
