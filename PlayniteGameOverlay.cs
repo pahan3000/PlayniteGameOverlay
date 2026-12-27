@@ -374,6 +374,7 @@ namespace PlayniteGameOverlay
             UpdateChecker.StartAutoCheck(this, playniteAPI, logger); // update-checks
             PadGate.Start(() => overlayWindow != null && (overlayWindow.Active || overlayWindow.ClosingGame), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateBlockRumble, () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateRumbleInGame); // pad-gate (the per-game switch in the game's Controller section also takes effect at once for the running game)
             PowerPlans.RecoverAtStartup(GetPluginUserDataPath()); // power-plan
+            VramLog.LogFolder = System.IO.Path.Combine(GetPluginUserDataPath(), "vramlogs"); // vram-log
             GpuDefault.Init(playniteAPI, GetPluginUserDataPath(), () => ReadGpuGames(), Settings); // gpu-default
             GpuDefault.StartAuto(); // gpu-default: applies to new games automatically, no launch or button needed
 
@@ -3817,6 +3818,7 @@ namespace PlayniteGameOverlay
                     ScheduleGpuPreferenceForRunningGame(startedPid, args.Game.Id);
                 CpuAffinity.ApplyToRunningGame(Settings, args?.Game, startedPid, FindRunningGameProcess); // cpu-affinity
                 VramBudget.LearnFolder(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess, () => SaveSettingsSafely(Settings)); // vram-budget
+                VramLog.Start(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess); // vram-log
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarted(args?.Game, startedPid);
                 // Never track Playnite itself as the "game" process
@@ -4021,6 +4023,7 @@ namespace PlayniteGameOverlay
 
         public override void OnGameStopped(OnGameStoppedEventArgs args)
         {
+            VramLog.Stop(args?.Game?.Id); // vram-log
             RecompOverlayAchievements.GameStopped(args?.Game); // recomp-host
             // RecompNite games: pick up what was unlocked (or a list the first run created).
             var stopped = args?.Game;

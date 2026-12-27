@@ -1012,6 +1012,17 @@ namespace PlayniteGameOverlay
             e.Handled = true;
         }
 
+        private void VramLogFolder_Click(object sender, System.Windows.RoutedEventArgs e) // vram-log
+        {
+            try
+            {
+                if (VramLog.LogFolder == null) { System.Windows.MessageBox.Show("No logs yet. Turn logging on, save, and start a game."); return; }
+                System.IO.Directory.CreateDirectory(VramLog.LogFolder);
+                System.Diagnostics.Process.Start("explorer.exe", "\"" + VramLog.LogFolder + "\"");
+            }
+            catch { }
+        }
+
         private void ResetPanelLayout_Click(object sender, RoutedEventArgs e)
         {
             try { Settings?.ResetPanelLayout(); } catch { }

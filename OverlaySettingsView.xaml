@@ -1406,6 +1406,19 @@
               <TextBlock Style="{StaticResource SettingNote}" Text="Makes a game believe the NVIDIA card has less VRAM. Turning this on adds a section to each game's settings window; only games switched on there are changed. 64-bit games only. Works next to OptiScaler, ReShade (add-on build when it is dxgi.dll) and DXVK. Never use it with anti-cheat."/>
             </StackPanel>
           </Border>
+          <Border Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <CheckBox Content="VRAM guard" IsChecked="{Binding VramGuardEnabled}" Margin="0"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Asks Windows to reserve video memory for the running game, so it is less likely to be pushed out by other apps. Works with any GPU vendor and injects nothing. It cannot add memory or help a game that is too big for the card by itself. Games with anti-cheat are skipped."/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <CheckBox Content="Log VRAM while games run" IsChecked="{Binding VramLogEnabled}" Margin="0"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Writes one CSV per session: the game's VRAM budget, VRAM used, system RAM used by the GPU and reserved VRAM, once a second. It works with the guard and the override on or off, on any GPU. Games with anti-cheat are skipped."/>
+              <Button Content="Open log folder" Padding="10,4" Margin="0,8,0,0" HorizontalAlignment="Left" Click="VramLogFolder_Click"/>
+            </StackPanel>
+          </Border>
           <Border x:Name="GpuSettingsRow" Style="{StaticResource SettingRow}">
             <StackPanel>
               <CheckBox Content="Run all games on the discrete GPU (high performance)" IsChecked="{Binding ForceDiscreteGpuAll}" Margin="0"/>

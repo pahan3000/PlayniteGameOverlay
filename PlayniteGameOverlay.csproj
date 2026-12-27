@@ -292,6 +292,7 @@
     <Compile Include="CpuAffinity.cs" />
     <Compile Include="PadGate.cs" /> <!-- pad-gate -->
     <Compile Include="VramBudget.cs" />
+    <Compile Include="VramLog.cs" />
     <EmbeddedResource Include="native\vramfix\vramfix.dll"><LogicalName>vramfix.dll</LogicalName></EmbeddedResource>
     <Compile Include="GpuDefault.cs" />
     <Compile Include="NvDrs.cs" />

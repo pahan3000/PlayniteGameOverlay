@@ -17,10 +17,14 @@ namespace PlayniteGameOverlay
     {
         private bool _vramOn, _vramOnBackup;
         private int _vramMb = 4096, _vramMbBackup;
+        private bool _vramLog, _vramLogBackup; // vram-log
+        private bool _vramGuard, _vramGuardBackup; // vram-guard
         private Dictionary<string, int> _vramGames = new Dictionary<string, int>();
         private Dictionary<string, string> _vramFolders = new Dictionary<string, string>();
 
         public bool VramBudgetEnabled { get => _vramOn; set => SetValue(ref _vramOn, value); }
+        public bool VramLogEnabled { get => _vramLog; set => SetValue(ref _vramLog, value); } // vram-log
+        public bool VramGuardEnabled { get => _vramGuard; set => SetValue(ref _vramGuard, value); } // vram-guard
         public int VramBudgetMb { get => _vramMb; set => SetValue(ref _vramMb, Math.Max(1024, value)); }
         /// <summary>Game id -> MB; 0 = use the global value. Not listed = game left alone.</summary>
         public Dictionary<string, int> VramBudgetGames { get => _vramGames; set => SetValue(ref _vramGames, value ?? new Dictionary<string, int>()); }
@@ -31,13 +35,15 @@ namespace PlayniteGameOverlay
         {
             if (s == null) return;
             VramBudgetEnabled = s.VramBudgetEnabled;
+            VramLogEnabled = s.VramLogEnabled; // vram-log
+            VramGuardEnabled = s.VramGuardEnabled; // vram-guard
             VramBudgetMb = s.VramBudgetMb;
             VramBudgetGames = new Dictionary<string, int>(s.VramBudgetGames);
             VramBudgetFolders = new Dictionary<string, string>(s.VramBudgetFolders);
         }
 
-        private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; }
-        private void VramBudget_Restore() { VramBudgetEnabled = _vramOnBackup; VramBudgetMb = _vramMbBackup; }
+        private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; }
+        private void VramBudget_Restore() { VramBudgetEnabled = _vramOnBackup; VramBudgetMb = _vramMbBackup; VramLogEnabled = _vramLogBackup; VramGuardEnabled = _vramGuardBackup; }
     }
 
     public static class VramBudget

@@ -3,6 +3,8 @@
 ## Unreleased
 
 - VRAM budget override (Settings > Advanced and per game)
+- Optional VRAM guard for any GPU (Settings > Advanced)
+- Optional VRAM log, one CSV per game session (Settings > Advanced)
 
 - Unreal Engine and Easy Anti-Cheat games are no longer minimized when the overlay opens
 - Exophase rarity and pictures for PS4 ports
