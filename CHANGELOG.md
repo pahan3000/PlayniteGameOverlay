@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- VRAM budget override (Settings > Advanced and per game)
+
 - Unreal Engine and Easy Anti-Cheat games are no longer minimized when the overlay opens
 - Exophase rarity and pictures for PS4 ports
 - Achievement pictures from the list, and a "Refresh RecompNite achievements" menu item

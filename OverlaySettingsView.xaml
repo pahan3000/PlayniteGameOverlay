@@ -1396,6 +1396,16 @@
           </StackPanel>
         </Expander.Header>
         <StackPanel Margin="0">
+          <Border Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <CheckBox Content="VRAM budget override" IsChecked="{Binding VramBudgetEnabled}" Margin="0"/>
+              <DockPanel Margin="0,8,0,0" IsEnabled="{Binding VramBudgetEnabled}">
+                <TextBox DockPanel.Dock="Right" Width="90" VerticalAlignment="Center" Text="{Binding VramBudgetMb, UpdateSourceTrigger=LostFocus}"/>
+                <TextBlock Text="VRAM reported to games (MB)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Makes a game believe the NVIDIA card has less VRAM. Turning this on adds a section to each game's settings window; only games switched on there are changed. 64-bit games only. Works next to OptiScaler, ReShade (add-on build when it is dxgi.dll) and DXVK. Never use it with anti-cheat."/>
+            </StackPanel>
+          </Border>
           <Border x:Name="GpuSettingsRow" Style="{StaticResource SettingRow}">
             <StackPanel>
               <CheckBox Content="Run all games on the discrete GPU (high performance)" IsChecked="{Binding ForceDiscreteGpuAll}" Margin="0"/>

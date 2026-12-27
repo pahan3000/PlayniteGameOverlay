@@ -3247,6 +3247,7 @@ namespace PlayniteGameOverlay
             panel.Children.Add(makeSection("Instant Play", "InstantPlayIcon", makeRow(instantContent)));
             PowerPlans.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // power-plan
             CpuAffinity.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // cpu-affinity
+            VramBudget.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // vram-budget
             PadGate.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // pad-gate
 
             if (games.Count == 1 && _completeUninstall != null && _completeUninstall.ShouldOfferButton(games[0]))
@@ -3753,6 +3754,7 @@ namespace PlayniteGameOverlay
 
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
+            VramBudget.Sync(Settings, args?.Game); // vram-budget
             RecompOverlayAchievements.GameStarting(args?.Game, playniteAPI); // recomp-host
             // Cover the interval before Playnite sets IsLaunching/IsRunning.
             _linkLaunchGuards[args?.Game?.Id ?? Guid.Empty] = DateTime.UtcNow.AddSeconds(30).Ticks;
@@ -3814,6 +3816,7 @@ namespace PlayniteGameOverlay
                 if (args?.Game != null && IsGpuForced(args.Game.Id))
                     ScheduleGpuPreferenceForRunningGame(startedPid, args.Game.Id);
                 CpuAffinity.ApplyToRunningGame(Settings, args?.Game, startedPid, FindRunningGameProcess); // cpu-affinity
+                VramBudget.LearnFolder(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess, () => SaveSettingsSafely(Settings)); // vram-budget
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarted(args?.Game, startedPid);
                 // Never track Playnite itself as the "game" process
@@ -9609,6 +9612,7 @@ namespace PlayniteGameOverlay
                 UpdateChecks_Load(savedSettings); // update-checks
                 PowerPlan_Load(savedSettings); // power-plan
                 CpuAffinity_Load(savedSettings); // cpu-affinity
+                VramBudget_Load(savedSettings); // vram-budget
                 PadGate_Load(savedSettings); // pad-gate
                 GpuDefault_Load(savedSettings); // gpu-default
                 if (savedSettings.HotkeyGameSettings != null)
@@ -9873,6 +9877,7 @@ namespace PlayniteGameOverlay
             UpdateChecks_Backup(); // update-checks
             PowerPlan_Backup(); // power-plan
             CpuAffinity_Backup(); // cpu-affinity
+            VramBudget_Backup(); // vram-budget
             PadGate_Backup(); // pad-gate
             GpuDefault_Backup(); // gpu-default
             _volumeControlModeBackup = VolumeControlMode;
@@ -9989,6 +9994,7 @@ namespace PlayniteGameOverlay
             UpdateChecks_Restore(); // update-checks
             PowerPlan_Restore(); // power-plan
             CpuAffinity_Restore(); // cpu-affinity
+            VramBudget_Restore(); // vram-budget
             PadGate_Restore(); // pad-gate
             GpuDefault_Restore(); // gpu-default
             VolumeControlMode = _volumeControlModeBackup;

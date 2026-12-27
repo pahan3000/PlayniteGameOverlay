@@ -1,0 +1,22 @@
+LIBRARY dxgi.dll
+EXPORTS
+    CreateDXGIFactory
+    CreateDXGIFactory1
+    CreateDXGIFactory2
+    ApplyCompatResolutionQuirking
+    CompatString
+    CompatValue
+    DXGIDumpJournal
+    PIXBeginCapture
+    PIXEndCapture
+    PIXGetCaptureState
+    SetAppCompatStringPointer
+    UpdateHMDEmulationStatus
+    DXGID3D10CreateDevice
+    DXGID3D10CreateLayeredDevice
+    DXGID3D10GetLayeredDeviceSize
+    DXGID3D10RegisterLayers
+    DXGIDeclareAdapterRemovalSupport
+    DXGIDisableVBlankVirtualization
+    DXGIGetDebugInterface1
+    DXGIReportAdapterConfiguration
