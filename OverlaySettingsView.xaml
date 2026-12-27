@@ -1402,10 +1402,10 @@
               <TextBlock x:Name="VramCardText" Margin="0,8,0,0" TextWrapping="Wrap"/>
               <DockPanel Margin="0,8,0,0" IsEnabled="{Binding VramBudgetEnabled}">
                 <TextBox x:Name="VramMbBox" DockPanel.Dock="Right" Width="90" VerticalAlignment="Center" Text="{Binding VramBudgetMb, UpdateSourceTrigger=LostFocus}" TextChanged="VramMb_TextChanged"/>
-                <ComboBox x:Name="VramPresetBox" DockPanel.Dock="Right" Width="110" Margin="0,0,8,0" VerticalAlignment="Center" SelectionChanged="VramPreset_Changed"/>
+                <ComboBox x:Name="VramPresetBox" DockPanel.Dock="Right" Width="200" Margin="0,0,8,0" VerticalAlignment="Center" SelectionChanged="VramPreset_Changed"/>
                 <TextBlock Text="VRAM reported to games (MB)" VerticalAlignment="Center" TextWrapping="Wrap"/>
               </DockPanel>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Makes a game believe the NVIDIA card has less VRAM. Turning this on adds a section to each game's settings window; only games switched on there are changed. 64-bit games only. Works next to OptiScaler, ReShade (add-on build when it is dxgi.dll) and DXVK. Never use it with anti-cheat."/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Makes a game believe the NVIDIA card has less VRAM. Only games switched on in their own settings window (VRAM section) are changed. Start with Mild and compare with the log; if nothing improves, leave it off. 64-bit games only. Works next to OptiScaler, ReShade (add-on build when it is dxgi.dll) and DXVK. Never use it with anti-cheat."/>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource SettingRow}">

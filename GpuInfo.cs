@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
@@ -48,12 +47,21 @@ namespace PlayniteGameOverlay
             }
         }
 
-        /// <summary>Preset sizes in MB, only those below the card's own VRAM (the override can only lower it).</summary>
-        public static List<int> Presets()
+        /// <summary>Steps below the card's size, gentlest first. Windows already grants a game less than the whole
+        /// card, so cutting much deeper only lowers textures. These are starting points to compare with the log.</summary>
+        public static List<KeyValuePair<string, int>> Presets()
         {
+            var list = new List<KeyValuePair<string, int>>();
             var card = Dedicated;
-            return new[] { 2, 3, 4, 6, 8, 10, 12, 16, 20, 24 }.Select(gb => gb * 1024)
-                .Where(mb => card == null || mb < card.Mb - 512).ToList();
+            if (card == null) return list;
+            int total = (int)Math.Round(card.Mb / 1024.0) * 1024;
+            var steps = new[] { new KeyValuePair<string, int>("Mild (try first)", 1024), new KeyValuePair<string, int>("Medium", 1536), new KeyValuePair<string, int>("Strong", 2048) };
+            foreach (var step in steps)
+            {
+                int mb = total - step.Value;
+                if (mb >= 1024) list.Add(new KeyValuePair<string, int>(step.Key + ": " + (mb / 1024.0).ToString("0.#") + " GB", mb));
+            }
+            return list;
         }
 
         private static bool Ask(uint adapter, int type, IntPtr data, int size)

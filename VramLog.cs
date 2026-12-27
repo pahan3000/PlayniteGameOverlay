@@ -46,7 +46,7 @@ namespace PlayniteGameOverlay
         public static void Start(OverlaySettings s, Game game, int pid, Func<Game, int?, Process> finder)
         {
             if (s == null || game == null) return;
-            bool guard = s.VramGuardEnabled, log = s.VramLogEnabled && LogFolder != null;
+            bool guard = s.VramGuardFor(game.Id), log = s.VramLogFor(game.Id) && LogFolder != null;
             if (!guard && !log) return;
             Stop(null);
             var session = new CancellationTokenSource();
@@ -59,6 +59,17 @@ namespace PlayniteGameOverlay
             if (guard) label += "-guard";
             var token = session.Token;
             Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        public static void OpenFolder()
+        {
+            try
+            {
+                if (LogFolder == null) return;
+                Directory.CreateDirectory(LogFolder);
+                Process.Start("explorer.exe", "\"" + LogFolder + "\"");
+            }
+            catch { }
         }
 
         /// <summary>Stops the log of this game; null stops whatever is running.</summary>

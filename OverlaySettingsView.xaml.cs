@@ -1022,45 +1022,46 @@ namespace PlayniteGameOverlay
                     : "Graphics card: " + card + (card.Nvidia ? "" : ". The budget override needs an NVIDIA card.");
                 if (VramPresetBox.Items.Count == 0)
                 {
-                    foreach (var mb in GpuInfo.Presets()) VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = (mb / 1024) + " GB", Tag = mb });
-                    VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "Custom" });
+                    foreach (var p in GpuInfo.Presets()) VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = p.Key, Tag = p.Value });
+                    VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "Custom (MB)" });
                 }
                 ShowVramPreset();
+                // again once the bindings have filled the box
+                Dispatcher.BeginInvoke(new Action(ShowVramPreset), System.Windows.Threading.DispatcherPriority.ContextIdle);
             }
             catch { }
         }
 
         private void ShowVramPreset()
         {
-            if (VramPresetBox.Items.Count == 0) return;
+            if (VramPresetBox.Items.Count == 0 || VramMbBox.IsKeyboardFocused) return;
             int mb;
             int.TryParse(VramMbBox.Text, out mb);
             object match = VramPresetBox.Items[VramPresetBox.Items.Count - 1];
             foreach (System.Windows.Controls.ComboBoxItem item in VramPresetBox.Items)
                 if (item.Tag is int && (int)item.Tag == mb) match = item;
             VramPresetBox.SelectedItem = match;
+            ShowVramBox();
+        }
+
+        private void ShowVramBox()
+        {
+            var item = VramPresetBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
+            VramMbBox.Visibility = item?.Tag is int ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
         }
 
         private void VramMb_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => ShowVramPreset();
 
         private void VramPreset_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
+            ShowVramBox();
             var item = VramPresetBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
             if (!(item?.Tag is int) || VramMbBox.Text == item.Tag.ToString()) return;
             VramMbBox.Text = item.Tag.ToString();
             VramMbBox.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
         }
 
-        private void VramLogFolder_Click(object sender, System.Windows.RoutedEventArgs e) // vram-log
-        {
-            try
-            {
-                if (VramLog.LogFolder == null) { System.Windows.MessageBox.Show("No logs yet. Turn logging on, save, and start a game."); return; }
-                System.IO.Directory.CreateDirectory(VramLog.LogFolder);
-                System.Diagnostics.Process.Start("explorer.exe", "\"" + VramLog.LogFolder + "\"");
-            }
-            catch { }
-        }
+        private void VramLogFolder_Click(object sender, System.Windows.RoutedEventArgs e) => VramLog.OpenFolder(); // vram-log
 
         private void ResetPanelLayout_Click(object sender, RoutedEventArgs e)
         {

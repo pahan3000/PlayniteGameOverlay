@@ -22,6 +22,13 @@ namespace PlayniteGameOverlay
         private Dictionary<string, int> _vramGames = new Dictionary<string, int>();
         private Dictionary<string, string> _vramFolders = new Dictionary<string, string>();
 
+        private Dictionary<string, bool> _guardGames = new Dictionary<string, bool>(), _logGames = new Dictionary<string, bool>(); // vram-guard, vram-log
+        /// <summary>Game id -> on/off. Not listed = follow the global switch.</summary>
+        public Dictionary<string, bool> VramGuardGames { get => _guardGames; set => SetValue(ref _guardGames, value ?? new Dictionary<string, bool>()); }
+        public Dictionary<string, bool> VramLogGames { get => _logGames; set => SetValue(ref _logGames, value ?? new Dictionary<string, bool>()); }
+        public bool VramGuardFor(Guid id) { bool on; return VramGuardGames.TryGetValue(id.ToString(), out on) ? on : VramGuardEnabled; }
+        public bool VramLogFor(Guid id) { bool on; return VramLogGames.TryGetValue(id.ToString(), out on) ? on : VramLogEnabled; }
+
         public bool VramBudgetEnabled { get => _vramOn; set => SetValue(ref _vramOn, value); }
         public bool VramLogEnabled { get => _vramLog; set => SetValue(ref _vramLog, value); } // vram-log
         public bool VramGuardEnabled { get => _vramGuard; set => SetValue(ref _vramGuard, value); } // vram-guard
@@ -40,6 +47,8 @@ namespace PlayniteGameOverlay
             VramBudgetMb = s.VramBudgetMb;
             VramBudgetGames = new Dictionary<string, int>(s.VramBudgetGames);
             VramBudgetFolders = new Dictionary<string, string>(s.VramBudgetFolders);
+            VramGuardGames = new Dictionary<string, bool>(s.VramGuardGames);
+            VramLogGames = new Dictionary<string, bool>(s.VramLogGames);
         }
 
         private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; }
@@ -210,40 +219,79 @@ namespace PlayniteGameOverlay
         {
             try
             {
-                if (panel == null || games == null || games.Count == 0 || s == null || !s.VramBudgetEnabled) return;
+                if (panel == null || games == null || games.Count == 0 || s == null) return;
                 window.Resources["VramIconGeometry"] = Geometry.Parse("M3,7 H21 V16 H3 Z M7,10 V13 M11,10 V13 M15,10 V13 M6,16 V19 M18,16 V19");
 
+                var first = games[0].Id.ToString();
                 int current;
-                bool on = s.VramBudgetGames.TryGetValue(games[0].Id.ToString(), out current);
-                var enable = new CheckBox { Content = "Override the VRAM budget", IsChecked = on };
-                var global = new CheckBox { Content = "Use the global value (" + s.VramBudgetMb + " MB)", IsChecked = current <= 0, Margin = new Thickness(0, 8, 0, 0) };
-                var box = new TextBox { Text = (current > 0 ? current : s.VramBudgetMb).ToString(), Width = 90, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
-                var status = textBlock("");
-                status.TextWrapping = TextWrapping.Wrap;
-                status.Margin = new Thickness(0, 8, 0, 0);
-                status.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
+                bool on = s.VramBudgetEnabled && s.VramBudgetGames.TryGetValue(first, out current);
+                s.VramBudgetGames.TryGetValue(first, out current);
+
+                Func<string, TextBlock> line = text =>
+                {
+                    var block = textBlock(text);
+                    block.TextWrapping = TextWrapping.Wrap;
+                    block.Margin = new Thickness(0, 10, 0, 0);
+                    return block;
+                };
+                Func<ComboBox> combo = () => new ComboBox { Width = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
 
                 var card = GpuInfo.Dedicated;
-                var cardText = textBlock(card == null ? "No dedicated graphics card found." : "Graphics card: " + card);
-                cardText.TextWrapping = TextWrapping.Wrap;
-                var preset = new ComboBox { Width = 130, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0), IsEnabled = on };
-                foreach (var size in GpuInfo.Presets())
-                    preset.Items.Add(new ComboBoxItem { Content = (size / 1024) + " GB", Tag = size, IsSelected = size == current });
+                var cardText = line(card == null ? "No dedicated graphics card found." : "Graphics card: " + card);
+                var enable = new CheckBox { Content = "Override the VRAM budget (NVIDIA)", IsChecked = on, Margin = new Thickness(0, 8, 0, 0) };
 
+                // one list for the amount; the text box only shows for Custom
+                var amount = combo();
+                amount.Items.Add(new ComboBoxItem { Content = "Same as global (" + s.VramBudgetMb + " MB)", Tag = 0 });
+                foreach (var p in GpuInfo.Presets()) amount.Items.Add(new ComboBoxItem { Content = p.Key, Tag = p.Value });
+                var custom = new ComboBoxItem { Content = "Custom (MB)" };
+                amount.Items.Add(custom);
+                amount.SelectedItem = amount.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag is int && (int)i.Tag == Math.Max(0, current)) ?? custom;
+                var box = new TextBox { Text = (current > 0 ? current : s.VramBudgetMb).ToString(), Width = 90, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+
+                Func<Dictionary<string, bool>, bool, ComboBox> choice = (map, global) =>
+                {
+                    var c = combo();
+                    c.Items.Add("Same as global (" + (global ? "on" : "off") + ")");
+                    c.Items.Add("On");
+                    c.Items.Add("Off");
+                    bool value;
+                    c.SelectedIndex = map.TryGetValue(first, out value) ? (value ? 1 : 2) : 0;
+                    c.SelectionChanged += (a, e) =>
+                    {
+                        foreach (var g in games)
+                        {
+                            if (c.SelectedIndex == 0) map.Remove(g.Id.ToString());
+                            else map[g.Id.ToString()] = c.SelectedIndex == 1;
+                        }
+                        try { save(); } catch { }
+                    };
+                    return c;
+                };
+                var guard = choice(s.VramGuardGames, s.VramGuardEnabled);
+                var log = choice(s.VramLogGames, s.VramLogEnabled);
+
+                var status = line("");
+                status.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
+
+                Action show = () =>
+                {
+                    amount.IsEnabled = box.IsEnabled = enable.IsChecked == true;
+                    box.Visibility = amount.SelectedItem == custom ? Visibility.Visible : Visibility.Collapsed;
+                };
                 Action apply = () =>
                 {
-                    global.IsEnabled = preset.IsEnabled = enable.IsChecked == true;
-                    box.IsEnabled = enable.IsChecked == true && global.IsChecked != true;
+                    show();
                     int mb = 0;
-                    if (global.IsChecked != true && int.TryParse(box.Text, out mb)) mb = Math.Max(1024, mb);
+                    if (amount.SelectedItem == custom) { if (int.TryParse(box.Text, out mb)) mb = Math.Max(1024, mb); }
+                    else mb = (int)((ComboBoxItem)amount.SelectedItem).Tag;
+                    // switching a game on here also switches the feature on, so there is no second place to visit
+                    if (enable.IsChecked == true) s.VramBudgetEnabled = true;
                     var lines = new List<string>();
                     foreach (var g in games)
                     {
                         var id = g.Id.ToString();
-                        if (enable.IsChecked == true)
-                        {
-                            s.VramBudgetGames[id] = mb;
-                        }
+                        if (enable.IsChecked == true) s.VramBudgetGames[id] = mb;
                         else s.VramBudgetGames.Remove(id);
                         var dirNow = Folder(s, g);
                         var result = Sync(s, g);
@@ -252,37 +300,36 @@ namespace PlayniteGameOverlay
                     status.Text = games.Count == 1 ? lines[0] : "Applied to " + games.Count + " games.";
                     try { save(); } catch { }
                 };
-                preset.SelectionChanged += (a, e) =>
-                {
-                    var item = preset.SelectedItem as ComboBoxItem;
-                    if (item == null) return;
-                    box.Text = item.Tag.ToString();
-                    global.IsChecked = false;
-                    apply();
-                };
-                global.Click += (a, e) => { if (global.IsChecked == true) preset.SelectedItem = null; };
-                box.LostFocus += (a, e) => preset.SelectedItem = preset.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag.ToString() == box.Text);
                 enable.Click += (a, e) => apply();
-                global.Click += (a, e) => apply();
+                amount.SelectionChanged += (a, e) => apply();
                 box.LostFocus += (a, e) => apply();
-                global.IsEnabled = on;
-                box.IsEnabled = on && current > 0;
+                show();
 
                 var stack = new StackPanel();
-                foreach (var el in new UIElement[] { cardText, enable, global, preset, box }) stack.Children.Add(el);
+                foreach (var el in new UIElement[] { cardText, enable, amount, box,
+                    line("VRAM guard (from the next launch)"), guard,
+                    line("VRAM log (from the next launch)"), log })
+                    stack.Children.Add(el);
+
+                var buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+                Func<string, Button> button = text =>
+                {
+                    var b = new Button { Content = text, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 10, 0) };
+                    buttons.Children.Add(b);
+                    return b;
+                };
+                button("Open log folder").Click += (a, e) => VramLog.OpenFolder();
                 if (games.Count == 1)
                 {
-                    var pick = new Button { Content = "Pick game exe...", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-                    pick.Click += (a, e) =>
+                    button("Pick game exe...").Click += (a, e) =>
                     {
                         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Game exe|*.exe", InitialDirectory = Folder(s, games[0]) ?? "" };
                         if (dlg.ShowDialog() != true) return;
                         var old = Folder(s, games[0]);
                         if (old != null) try { Remove(old); } catch { }
-                        s.VramBudgetFolders[games[0].Id.ToString()] = Path.GetDirectoryName(dlg.FileName);
+                        s.VramBudgetFolders[first] = Path.GetDirectoryName(dlg.FileName);
                         apply();
                     };
-                    stack.Children.Add(pick);
                     var dirShown = Folder(s, games[0]);
                     if (on && dirShown != null)
                     {
@@ -291,8 +338,9 @@ namespace PlayniteGameOverlay
                         status.Text = dirShown + (loaded ? "\nvramfix.log found: the game has loaded it." : "\nNot loaded by the game yet.");
                     }
                 }
+                stack.Children.Add(buttons);
                 stack.Children.Add(status);
-                panel.Children.Add(makeSection("VRAM budget override", "VramIconGeometry", makeRow(stack)));
+                panel.Children.Add(makeSection("VRAM", "VramIconGeometry", makeRow(stack)));
             }
             catch (Exception ex) { try { Breadcrumb.Write("VRAM budget section failed: " + ex.Message); } catch { } }
         }
