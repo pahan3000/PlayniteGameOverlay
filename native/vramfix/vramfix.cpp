@@ -1,10 +1,10 @@
-// dxgi.dll proxy: makes the game believe the NVIDIA card has less VRAM.
+// Proxy DLL (dxgi, version, winmm or winhttp, picked by file name): makes the game believe the NVIDIA card has less VRAM.
 #include <windows.h>
 #include <dxgi1_6.h>
 #include <cstdio>
 #include "forward.inc"
 
-static HMODULE real;
+static HMODULE real; // system dxgi.dll
 static UINT64 limitBytes = 4096ull << 20;
 static char dir[MAX_PATH];
 
@@ -71,7 +71,16 @@ static void HookAdapters(void* factory) {
     f->Release();
 }
 
+static HMODULE System32(const char* name) {
+    char path[MAX_PATH + 64];
+    GetSystemDirectoryA(path, MAX_PATH);
+    strcat(path, "\\");
+    strcat(path, name);
+    return LoadLibraryA(path);
+}
+
 template <class... A> static HRESULT Create(const char* name, void** out, A... args) {
+    if (!real) real = System32("dxgi.dll");
     typedef HRESULT (WINAPI* Fn)(A..., void**);
     Fn fn = (Fn)(void*)GetProcAddress(real, name);
     if (!fn) return E_FAIL;
@@ -83,12 +92,14 @@ extern "C" HRESULT WINAPI CreateDXGIFactory(REFIID id, void** out) { return Crea
 extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID id, void** out) { return Create<REFIID>("CreateDXGIFactory1", out, id); }
 extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID id, void** out) { return Create<UINT, REFIID>("CreateDXGIFactory2", out, flags, id); }
 
-// Loaded under another name (OptiScaler .asi, ReShade .addon64): nothing calls our exports,
+// Loaded under another name: the game never calls our DXGI exports,
 // so patch the adapters ourselves. The vtables are shared with whatever factory the game makes.
 static DWORD WINAPI HookNow(LPVOID) {
     void* factory = nullptr;
-    if (SUCCEEDED(Create<REFIID>("CreateDXGIFactory1", &factory, __uuidof(IDXGIFactory1))) && factory)
+    if (SUCCEEDED(Create<REFIID>("CreateDXGIFactory1", &factory, __uuidof(IDXGIFactory1))) && factory) {
         ((IUnknown*)factory)->Release();
+        Log("hooked the adapters");
+    } else Log("could not hook the adapters");
     return 0;
 }
 
@@ -96,13 +107,18 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(self);
     GetModuleFileNameA(self, dir, MAX_PATH);
-    if (char* slash = strrchr(dir, '\\')) slash[1] = 0;
+    char* slash = strrchr(dir, '\\');
+    if (!slash) return FALSE;
+    char name[MAX_PATH];
+    strcpy(name, slash + 1);
+    slash[1] = 0;
+    // forward every call to the system DLL we are standing in for
+    HMODULE own = System32(name);
+    if (!own) return FALSE;
+    ResolveForwards(own);
+    bool isDxgi = _stricmp(name, "dxgi.dll") == 0;
+    if (isDxgi) real = own;
     char path[MAX_PATH + 32];
-    GetSystemDirectoryA(path, MAX_PATH);
-    strcat(path, "\\dxgi.dll");
-    real = LoadLibraryA(path);
-    if (!real) return FALSE;
-    ResolveForwards(real);
     snprintf(path, sizeof path, "%svramfix.txt", dir);
     if (FILE* f = fopen(path, "r")) {
         unsigned mb = 0;
@@ -110,13 +126,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
         fclose(f);
     }
     Log("loaded, limit (MB)", limitBytes >> 20);
-    char self_path[MAX_PATH];
-    GetModuleFileNameA(self, self_path, MAX_PATH);
-    const char* name = strrchr(self_path, '\\');
-    if (name && _stricmp(name + 1, "dxgi.dll") != 0) {
-        HMODULE pinned; // ReShade unloads add-ons that do not register
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)&HookNow, &pinned);
+    if (!isDxgi)
         if (HANDLE t = CreateThread(nullptr, 0, HookNow, nullptr, 0, nullptr)) CloseHandle(t);
-    }
     return TRUE;
 }

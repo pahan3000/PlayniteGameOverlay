@@ -3355,6 +3355,34 @@ namespace PlayniteGameOverlay
                 Action = a => OpenPerGameSettings()
             };
 
+            // vram-guard: quick per-game switch, same setting as in the game settings window
+            foreach (var choice in new[] { (bool?)null, true, false })
+            {
+                var value = choice;
+                bool current = games.All(g =>
+                {
+                    bool on;
+                    bool listed = Settings.VramGuardGames.TryGetValue(g.Id.ToString(), out on);
+                    return value == null ? !listed : listed && on == value;
+                });
+                yield return new GameMenuItem
+                {
+                    MenuSection = "Playnite Overlay 3000|VRAM guard",
+                    Description = (current ? "\u2713 " : "") + (value == null
+                        ? "Same as global (" + (Settings.VramGuardEnabled ? "on" : "off") + ")"
+                        : value == true ? "On" : "Off"),
+                    Action = a =>
+                    {
+                        foreach (var g in games)
+                        {
+                            if (value == null) Settings.VramGuardGames.Remove(g.Id.ToString());
+                            else Settings.VramGuardGames[g.Id.ToString()] = value.Value;
+                        }
+                        SaveSettingsSafely(Settings);
+                    }
+                };
+            }
+
             if (games.Count == 1 && _completeUninstall != null && _completeUninstall.ShouldOfferButton(games[0]))
             {
                 var target = games[0];

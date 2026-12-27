@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -59,7 +59,8 @@ namespace PlayniteGameOverlay
     {
         private const string Marker = "vramfix.log";          // string inside our dll
         private const string ConfTag = "# vram-budget-override";
-        private static readonly string[] Names = { "dxgi.dll", "vramfix.asi", "vramfix.addon64" };
+        private static readonly string[] Names = { "dxgi.dll", "version.dll", "winmm.dll", "winhttp.dll", "vramfix.asi", "vramfix.addon64" };
+        private static readonly string[] ProxyNames = { "dxgi.dll", "version.dll", "winmm.dll", "winhttp.dll" };
 
         private static bool Contains(string file, string text)
         {
@@ -76,6 +77,56 @@ namespace PlayniteGameOverlay
         private static IEnumerable<string> PluginDirs(string dir)
         {
             return new[] { dir, Path.Combine(dir, "plugins"), Path.Combine(dir, "OptiScaler", "plugins") };
+        }
+
+        /// <summary>DLL names imported by the files in the game folder. x64 = one of them is 64-bit.</summary>
+        private static HashSet<string> Imports(string dir, string pattern, out bool x64)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            x64 = false;
+            foreach (var file in Directory.GetFiles(dir, pattern))
+            {
+                try
+                {
+                    using (var r = new BinaryReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+                    {
+                        Func<long, uint> u32 = at => { r.BaseStream.Position = at; return r.ReadUInt32(); };
+                        Func<long, ushort> u16 = at => { r.BaseStream.Position = at; return r.ReadUInt16(); };
+                        if (u16(0) != 0x5A4D) continue;
+                        long pe = u32(0x3C);
+                        if (u32(pe) != 0x4550 || u16(pe + 4) != 0x8664) continue; // x64 only
+                        x64 = true;
+                        int count = u16(pe + 6);
+                        long opt = pe + 24, sections = opt + u16(pe + 20);
+                        Func<uint, long> offset = rva =>
+                        {
+                            for (int i = 0; i < count; i++)
+                            {
+                                long h = sections + i * 40;
+                                uint size = u32(h + 8), va = u32(h + 12);
+                                if (rva >= va && rva < va + size) return rva - va + u32(h + 20);
+                            }
+                            return -1;
+                        };
+                        // normal imports (directory 1) and delay imports (directory 13)
+                        foreach (var table in new[] { new[] { 1, 20, 12 }, new[] { 13, 32, 4 } })
+                        {
+                            long at = offset(u32(opt + 112 + table[0] * 8));
+                            for (int i = 0; at >= 0 && i < 512; i++, at += table[1])
+                            {
+                                long text = offset(u32(at + table[2]));
+                                if (text <= 0) break;
+                                r.BaseStream.Position = text;
+                                var name = new StringBuilder();
+                                for (byte c = r.ReadByte(); c != 0 && name.Length < 260; c = r.ReadByte()) name.Append((char)c);
+                                found.Add(name.ToString());
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return found;
         }
 
         public static string Folder(OverlaySettings s, Game game)
@@ -156,26 +207,20 @@ namespace PlayniteGameOverlay
                     return "Set " + mb + " MB in dxvk.conf (DXVK).";
                 }
 
-                var ini = Path.Combine(dir, "OptiScaler.ini");
-                if (File.Exists(ini))
-                {
-                    var text = File.ReadAllText(ini);
-                    var fixedText = System.Text.RegularExpressions.Regex.Replace(text, @"(?im)^(LoadAsiPlugins\s*=\s*)false", "${1}true");
-                    if (fixedText != text) File.WriteAllText(ini, fixedText);
-                    var sub = Directory.Exists(Path.Combine(dir, "OptiScaler")) ? Path.Combine(dir, "OptiScaler", "plugins") : Path.Combine(dir, "plugins");
-                    Put(sub, "vramfix.asi", mb);
-                    return "Set " + mb + " MB, loaded by OptiScaler.";
-                }
-
-                if (IsProduct(dxgi, "ReShade"))
-                {
-                    Put(dir, "vramfix.addon64", mb);
-                    return "Set " + mb + " MB, loaded by ReShade (needs the add-on build).";
-                }
-
-                if (File.Exists(dxgi)) return "Not installed: another tool's dxgi.dll is there.";
-                Put(dir, "dxgi.dll", mb);
-                return "Set " + mb + " MB as dxgi.dll.";
+                bool optiScaler = File.Exists(Path.Combine(dir, "OptiScaler.ini"));
+                bool x64;
+                var exeImports = Imports(dir, "*.exe", out x64);
+                if (!x64) return "Not installed: no 64-bit game exe here. Pick the game's exe.";
+                bool unused;
+                var dllImports = Imports(dir, "*.dll", out unused);
+                // a proxy is only loaded if something asks for that name, and must not replace another mod's file
+                var free = ProxyNames.Where(n => !File.Exists(Path.Combine(dir, n)) && !(optiScaler && n == "dxgi.dll")).ToList();
+                var name = free.FirstOrDefault(n => n == "dxgi.dll")
+                    ?? free.FirstOrDefault(exeImports.Contains)
+                    ?? free.FirstOrDefault(dllImports.Contains);
+                if (name == null) return "Not installed: no free DLL name that this game loads.";
+                Put(dir, name, mb);
+                return "Set " + mb + " MB as " + name + ".";
             }
             catch (Exception ex)
             {

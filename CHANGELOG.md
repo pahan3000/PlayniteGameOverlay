@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- VRAM budget override (Settings > Advanced and per game)
+- VRAM budget override (Settings > Advanced and per game), loaded as a proxy DLL under a free name (dxgi, version, winmm or winhttp)
+- VRAM guard can be switched from the right-click game menu
 - VRAM override, guard and log can be set per game
 - VRAM presets for your graphics card; the dedicated GPU is shown, not the integrated one
 - Optional VRAM guard for any GPU (Settings > Advanced)
