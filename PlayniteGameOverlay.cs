@@ -3849,7 +3849,10 @@ namespace PlayniteGameOverlay
                 CpuAffinity.ApplyToRunningGame(Settings, args?.Game, startedPid, FindRunningGameProcess); // cpu-affinity
                 VramBudget.LearnFolder(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess, () => SaveSettingsSafely(Settings)); // vram-budget
                 VramLog.Start(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess); // vram-log
-                Trainer.GameStarted(Settings, args?.Game?.Id ?? Guid.Empty); // trainer
+                var trainerGame = args?.Game; // trainer
+                int trainerStarted = args?.StartedProcessId ?? 0; // trainer
+                Trainer.GameStarted(Settings, trainerGame?.Id ?? Guid.Empty, trainerGame?.Name, // trainer
+                    pid => pid == GameOverlayData?.ProcessId || pid == FindRunningGameProcess(trainerGame, trainerStarted > 0 ? (int?)trainerStarted : null)?.Id); // trainer
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarted(args?.Game, startedPid);
                 // Never track Playnite itself as the "game" process
