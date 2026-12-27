@@ -358,6 +358,7 @@ namespace PlayniteGameOverlay
                 if (s == null || added == null) return;
                 foreach (var g in added.ToList())
                 {
+                    if (g != null && SteamLibraryImport.Imported.ContainsKey(g.Id)) continue;
                     if (IsCustomGame(g)) addedThisSession[g.Id] = true;
                     PrefillEditorName(g);
                     QueueMetadataForGame(g, s);

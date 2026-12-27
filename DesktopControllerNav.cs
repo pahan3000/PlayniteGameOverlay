@@ -277,7 +277,7 @@ namespace PlayniteGameOverlay
         }
     }
 
-    public static class DesktopControllerNav
+    public static partial class DesktopControllerNav
     {
         private static IPlayniteAPI _api;
         private static bool _groupHeaderMode;
@@ -302,6 +302,7 @@ namespace PlayniteGameOverlay
         /// <summary>The mouse / keyboard took over: remove every controller outline and forget the controller's position.</summary>
         internal static void HideForKeyboardMouse()
         {
+            try { ExitPageNav(); } catch { }
             try { ExitTopBarMode(); } catch { }
             try { ExitDetailsMode(); } catch { }
             try { ExitGroupHeaderMode(); } catch { }
@@ -395,6 +396,7 @@ namespace PlayniteGameOverlay
         {
             PadInput.NotePad();
             if (MenuMove(-1)) return;
+            if (PageNav(PadKey.Up)) return;
             if (DetailsNav(0, -1)) return;
             ExitTopBarMode();
             if (_groupHeaderMode && MoveFromCollapsedHeader(-1))
@@ -416,6 +418,7 @@ namespace PlayniteGameOverlay
         {
             PadInput.NotePad();
             if (MenuMove(1)) return;
+            if (PageNav(PadKey.Down)) return;
             if (DetailsNav(0, 1)) return;
             ExitTopBarMode();
             if (_groupHeaderMode && MoveFromCollapsedHeader(1))
@@ -437,13 +440,18 @@ namespace PlayniteGameOverlay
         {
             PadInput.NotePad();
             if (MenuLeft()) return;
+            if (PageNav(PadKey.Left)) return;
             if (DetailsNav(-1, 0)) return;
             if (_topBarMode && TopBarStep(-1)) return;
             try
             {
                 // Collapsing / expanding a group moved to the Square button (ToggleGroup); Left no longer does it.
+                // Nothing to the left of a group header but the sidebar.
                 if (_groupHeaderMode)
+                {
+                    EnterSidebar(GetForegroundPlayniteWindow());
                     return;
+                }
 
                 // Grid view: Left moves to the previous cell in the same row.
                 GridMove gridResult = GridMove.Unavailable;
@@ -458,6 +466,8 @@ namespace PlayniteGameOverlay
                 // Index-based stepping is only a fallback when the grid layout could not be read.
                 if (IsGridView() && gridResult == GridMove.Unavailable)
                     MoveSelection(-1, vertical: false);
+                else
+                    EnterSidebar(GetForegroundPlayniteWindow());      // left edge of the library
             }
             catch
             {
@@ -471,6 +481,7 @@ namespace PlayniteGameOverlay
         {
             PadInput.NotePad();
             if (MenuRight()) return;
+            if (PageNav(PadKey.Right)) return;
             if (DetailsNav(1, 0)) return;
             if (_topBarMode && TopBarStep(1)) return;
             try
@@ -508,7 +519,9 @@ namespace PlayniteGameOverlay
         {
             PadInput.NotePad();
             if (ResolveOpenMenu() != null) return;
-            if (_detailsMode || _topBarMode) return;
+            if (_detailsMode || _topBarMode || _sidebarMode) return;
+            var front = GetForegroundPlayniteWindow();
+            if (front != null && IsSidebarPage(front)) return;
             try
             {
                 GroupItem group = _groupHeaderMode ? ResolveCurrentGroup() : null;
@@ -559,6 +572,7 @@ namespace PlayniteGameOverlay
         {
             PadInput.NotePad();
             if (MenuConfirm()) return;
+            if (PageNav(PadKey.Confirm)) return;
             if (DetailsConfirm()) return;
             if (TopBarConfirm()) return;
             try
@@ -607,6 +621,7 @@ namespace PlayniteGameOverlay
             try
             {
                 if (MenuBack()) return;
+                if (PageNav(PadKey.Back)) return;
                 if (_detailsMode) { ExitDetailsMode(); return; }
                 if (_topBarMode) { ExitTopBarMode(); return; }
 
@@ -698,6 +713,7 @@ namespace PlayniteGameOverlay
                 var buttons = CollectTopBarButtons(window);
                 if (buttons.Count == 0) return false;
                 ExitDetailsMode();
+                ExitPageNav();
 
                 int idx = _topBarButton != null ? buttons.IndexOf(_topBarButton) : -1;
                 int next = idx < 0
@@ -730,6 +746,7 @@ namespace PlayniteGameOverlay
                 if (buttons.Count == 0) return false;
 
                 ExitDetailsMode();
+                ExitPageNav();
                 // Widest horizontal gap between neighbouring icons = the split between the groups.
                 int split = -1;
                 double widest = 100; // ignore normal icon spacing

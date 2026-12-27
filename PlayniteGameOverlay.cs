@@ -368,6 +368,9 @@ namespace PlayniteGameOverlay
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
         {
             logger.Info("Starting Overlay Extension...");
+            RecompListFetch.DataDir = playniteAPI.Paths.ExtensionsDataPath;
+            // RecompNite Xbox 360 ports: after Playnite has settled, so the extensions are ready.
+            System.Threading.Tasks.Task.Delay(20000).ContinueWith(_ => SyncRecompAchievements(null));
             UpdateChecker.StartAutoCheck(this, playniteAPI, logger); // update-checks
             PadGate.Start(() => overlayWindow != null && (overlayWindow.Active || overlayWindow.ClosingGame), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateBlockRumble, () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateRumbleInGame); // pad-gate (the per-game switch in the game's Controller section also takes effect at once for the running game)
             PowerPlans.RecoverAtStartup(GetPluginUserDataPath()); // power-plan
@@ -635,6 +638,7 @@ namespace PlayniteGameOverlay
                 _localStore.OnApplicationStarted();
             }
             catch (Exception ex) { logger.Error($"Local Games Store failed to start: {ex.Message}"); }
+            CheckSteamGames(); // steam-import
             ApplyAutoGameLinks();
 
             // Diagnostics: if Playnite dies from an unhandled managed exception that involves this
@@ -1890,6 +1894,13 @@ namespace PlayniteGameOverlay
             bool shiftPressed = WindowHelper.IsKeyDownAsync(0x10);
             bool ctrlPressed = WindowHelper.IsKeyDownAsync(0x11);
 
+            // Game hotkeys stay out of Playnite's own windows, so keys like "-" can be typed there.
+            // Still active over the overlay; the Alt+F4 guard below keeps protecting Playnite.
+            if (WindowHelper.IsOwnProcessForeground() && overlayWindow?.IsVisible != true &&
+                !(Settings != null && Settings.EnableAltF4InstantClose &&
+                  HotkeyMatches(Settings.HotkeyForceClose, key, altPressed, shiftPressed, ctrlPressed)))
+                return false;
+
             // PrintScreen remap: the game (or Playnite) has focus here, so replace a bare PrintScreen
             // with the configured combo. Lets AMD Software / GeForce screenshot hotkeys be triggered by
             // PrintScreen even though their hotkey editors refuse to bind it.
@@ -2677,6 +2688,33 @@ namespace PlayniteGameOverlay
         /// </summary>
         public override IEnumerable<PlayController> GetPlayActions(GetPlayActionsArgs args)
         {
+            var instant = GetInstantPlayActions(args).ToList();
+            if (instant.Count > 0) return instant;
+            // Instant Play does not apply: imported games still need a way to start without the Steam add-on.
+            if (IsOrphanSteamGame(args?.Game) && args.Game.IsInstalled &&
+                !(args.Game.GameActions?.Any(a => a != null && a.IsPlayAction) == true))
+                instant.Add(SteamFallbackActions.Play(args.Game));
+            return instant;
+        }
+
+        public override IEnumerable<InstallController> GetInstallActions(GetInstallActionsArgs args)
+        {
+            if (IsOrphanSteamGame(args?.Game)) yield return new SteamFallbackInstall(args.Game);
+        }
+
+        public override IEnumerable<UninstallController> GetUninstallActions(GetUninstallActionsArgs args)
+        {
+            if (IsOrphanSteamGame(args?.Game)) yield return new SteamFallbackUninstall(args.Game);
+        }
+
+        private bool IsOrphanSteamGame(Game game)
+        {
+            return game != null && game.PluginId == SteamInstantPlay.SteamPluginId &&
+                   !SteamLibraryImport.HasSteamAddon(playniteAPI);
+        }
+
+        private IEnumerable<PlayController> GetInstantPlayActions(GetPlayActionsArgs args)
+        {
             if (Settings == null || args?.Game == null)
                 yield break;
             var store = SteamInstantPlay.GetStore(args.Game);
@@ -2732,16 +2770,29 @@ namespace PlayniteGameOverlay
                 EnsureInstantPlayOwnsLibraryAction(args.Game);
 
             log($"Instant Play controller ready ({SteamInstantPlay.StoreName(store)}): {launch.Exe}", "DEBUG");
-            yield return new SteamInstantPlayController(args.Game, launch.Exe, launch.Root, logger, launch.Arguments, launch.WorkingDir);
+            string arguments = launch.Arguments;
+            if (ReadLaunchOptions().TryGetValue(args.Game.Id, out string extra))
+                arguments = string.IsNullOrWhiteSpace(arguments) ? extra : arguments + " " + extra;
+
+            yield return new SteamInstantPlayController(args.Game, launch.Exe, launch.Root, logger, arguments, launch.WorkingDir);
         }
 
 
+
+        /// <summary>Adds new Steam games when the setting is on.</summary>
+        public void CheckSteamGames()
+        {
+            SteamImportMetadata.Finished = RequestSteamAchievements;
+            if (Settings?.SteamImportEnabled != true) return;
+            SteamLibraryImport.RunAutomatic(playniteAPI, GetPluginUserDataPath(), Settings.ShowMetadataDownloadProgress);
+        }
 
         public override void OnLibraryUpdated(OnLibraryUpdatedEventArgs args)
         {
             // Local Games Store: optional rescan on every library refresh (F5).
             try { _localStore?.OnLibraryUpdated(); }
             catch (Exception ex) { logger.Error($"Local Games Store library-refresh scan failed: {ex.Message}"); }
+            CheckSteamGames(); // steam-import: new games on F5
 
             // Games that already existed (or that a library sync just filled in) may still miss links.
             // The pass only touches games that need work, so this is cheap when nothing is missing.
@@ -3164,7 +3215,36 @@ namespace PlayniteGameOverlay
                 foreach (var g in instantGames) SetInstantPlayForGame(g, use);
                 SaveSettingsSafely(Settings);
             };
-            panel.Children.Add(makeSection("Instant Play", "InstantPlayIcon", makeRow(instant)));
+            var instantContent = new System.Windows.Controls.StackPanel();
+            instantContent.Children.Add(instant);
+            if (games.Count == 1 && instantGames.Count == 1)
+            {
+                var target = games[0];
+                var label = textBlock("Launch options");
+                label.Margin = new System.Windows.Thickness(0, 12, 0, 4);
+                instantContent.Children.Add(label);
+
+                ReadLaunchOptions().TryGetValue(target.Id, out string currentOptions);
+                var options = new System.Windows.Controls.TextBox
+                {
+                    Text = currentOptions ?? "",
+                    Padding = new System.Windows.Thickness(8, 6, 8, 6),
+                    IsEnabled = instant.IsChecked == true
+                };
+                options.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "ReShadeText");
+                options.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "UiCard");
+                options.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "UiBorder");
+                options.SetResourceReference(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, "ReShadeText");
+                // Saved as you type, so closing the window any way keeps it.
+                options.TextChanged += (s, e) =>
+                {
+                    try { SaveLaunchOptions(target.Id, options.Text); }
+                    catch (Exception ex) { logger.Warn("Could not save launch options: " + ex.Message); }
+                };
+                instant.Click += (s, e) => options.IsEnabled = instant.IsChecked == true;
+                instantContent.Children.Add(options);
+            }
+            panel.Children.Add(makeSection("Instant Play", "InstantPlayIcon", makeRow(instantContent)));
             PowerPlans.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // power-plan
             CpuAffinity.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // cpu-affinity
             PadGate.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // pad-gate
@@ -3356,6 +3436,17 @@ namespace PlayniteGameOverlay
                 bool anyDisabled = instantGames.Any(g => Settings.IsInstantPlayDisabledFor(g.Id));
                 bool anyEnabled = instantGames.Any(g => !Settings.IsInstantPlayDisabledFor(g.Id));
 
+                if (games.Count == 1 && anyEnabled)
+                {
+                    var target = instantGames[0];
+                    yield return new GameMenuItem
+                    {
+                        MenuSection = "Playnite Overlay 3000|Instant Play",
+                        Description = "Launch options…",
+                        Action = a => EditLaunchOptions(target)
+                    };
+                }
+
                 if (anyEnabled)
                 {
                     yield return new GameMenuItem
@@ -3403,9 +3494,76 @@ namespace PlayniteGameOverlay
             yield return new MainMenuItem
             {
                 MenuSection = "@Playnite Overlay 3000",
+                Description = "Refresh RecompNite achievements",
+                Action = a => RefreshRecompAchievements()
+            };
+            yield return new MainMenuItem
+            {
+                MenuSection = "@Playnite Overlay 3000",
                 Description = "Scan local games now",
                 Action = a => _localStore?.RequestScanManual("menu")
             };
+            yield return new MainMenuItem
+            {
+                MenuSection = "@Playnite Overlay 3000",
+                Description = "Import Steam games (no login)",
+                Action = a => SteamLibraryImport.Run(PlayniteApi, GetPluginUserDataPath(), Settings?.ShowMetadataDownloadProgress == true)
+            };
+        }
+
+        // ---- Per-game Instant Play launch options. File lines: <game id>|<arguments> ----------
+        private string LaunchOptionsPath()
+        {
+            return Path.Combine(GetPluginUserDataPath(), "instantplay_launch_options.txt");
+        }
+
+        private Dictionary<Guid, string> ReadLaunchOptions()
+        {
+            var map = new Dictionary<Guid, string>();
+            try
+            {
+                string p = LaunchOptionsPath();
+                if (!File.Exists(p)) return map;
+                foreach (var line in File.ReadAllLines(p))
+                {
+                    int split = line.IndexOf('|');
+                    if (split > 0 && Guid.TryParse(line.Substring(0, split), out Guid id))
+                        map[id] = line.Substring(split + 1);
+                }
+            }
+            catch (Exception ex) { logger.Warn("Could not read launch options: " + ex.Message); }
+            return map;
+        }
+
+        private void SaveLaunchOptions(Guid gameId, string text)
+        {
+            var map = ReadLaunchOptions();
+            string value = (text ?? "").Trim();
+            if (value.Length == 0) map.Remove(gameId);
+            else map[gameId] = value;
+
+            Directory.CreateDirectory(GetPluginUserDataPath());
+            File.WriteAllLines(LaunchOptionsPath(), map.Select(x => x.Key + "|" + x.Value).ToArray());
+        }
+
+        private void EditLaunchOptions(Game game)
+        {
+            try
+            {
+                var map = ReadLaunchOptions();
+                map.TryGetValue(game.Id, out string current);
+                var result = playniteAPI.Dialogs.SelectString(
+                    "Arguments added when Instant Play starts " + game.Name + " (leave empty to clear):",
+                    "Launch options", current ?? "");
+                if (!result.Result) return;
+
+                SaveLaunchOptions(game.Id, result.SelectedString);
+            }
+            catch (Exception ex)
+            {
+                logger.Error("Could not save launch options: " + ex.Message);
+                playniteAPI.Dialogs.ShowErrorMessage("Could not save launch options: " + ex.Message, "Playnite Overlay 3000");
+            }
         }
 
         // ---- Per-game "run on discrete GPU" (context menu only) ------------------------------
@@ -3595,6 +3753,7 @@ namespace PlayniteGameOverlay
 
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
+            RecompOverlayAchievements.GameStarting(args?.Game, playniteAPI); // recomp-host
             // Cover the interval before Playnite sets IsLaunching/IsRunning.
             _linkLaunchGuards[args?.Game?.Id ?? Guid.Empty] = DateTime.UtcNow.AddSeconds(30).Ticks;
             try
@@ -3634,6 +3793,7 @@ namespace PlayniteGameOverlay
 
         public override void OnGameStarted(OnGameStartedEventArgs args)
         {
+            RecompOverlayAchievements.GameStarted(); // recomp-host
             _linkLaunchGuards[args?.Game?.Id ?? Guid.Empty] = DateTime.UtcNow.AddSeconds(30).Ticks;
             try
             {
@@ -3846,8 +4006,23 @@ namespace PlayniteGameOverlay
             ApplyFpsViaLimiter(limit, sync, reflexMarkers, disableCap: limit <= 0, toggleVrr: false);
         }
 
+        public override void OnGameInstalled(OnGameInstalledEventArgs args)
+        {
+            var game = args?.Game;
+            if (game != null) System.Threading.Tasks.Task.Run(() =>
+            {
+                if (RecompLauncherAchievements.IsRecompNiteGame(game)) RecompListFetch.Ensure(game.GameId);
+                SyncRecompAchievements(game);
+            });
+        }
+
         public override void OnGameStopped(OnGameStoppedEventArgs args)
         {
+            RecompOverlayAchievements.GameStopped(args?.Game); // recomp-host
+            // RecompNite games: pick up what was unlocked (or a list the first run created).
+            var stopped = args?.Game;
+            if (RecompLauncherAchievements.IsRecompNiteGame(stopped))
+                System.Threading.Tasks.Task.Run(() => SyncRecompAchievements(stopped, true));
             Breadcrumb.Write("OnGameStopped " + (args?.Game?.Name ?? "?"));
             PadGate.GameIsGated = false; // pad-gate
             long ignoredLinkLaunchGuard;
@@ -4637,6 +4812,35 @@ namespace PlayniteGameOverlay
         }
 
         private List<AchievementData> GetGameAchievements(Game game)
+        {
+            var achievements = GetAchievementPluginData(game);
+            if (!RecompLauncherAchievements.IsRecompNiteGame(game))
+                return RecompOverlayAchievements.Apply(game, playniteAPI, achievements); // PS4 port trophies
+
+            // RecompNite games: RecompLauncher's own achievements, when the plugins have none or are behind it.
+            var recomp = RecompOverlayAchievements.Apply(game, playniteAPI, RecompLauncherAchievements.Load(game, playniteAPI)); // recomp-host
+            if (recomp.Count > 0 &&
+                (achievements.Count == 0 || recomp.Count(a => a.IsUnlocked) > achievements.Count(a => a.IsUnlocked)))
+            {
+                // The unlocks are RecompLauncher's; the pictures and rarity are the ones PlayniteAchievements
+                // already saved on disk, so they also show offline.
+                var saved = achievements.Where(a => a.Name != null)
+                    .GroupBy(a => a.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+                foreach (var item in recomp)
+                {
+                    AchievementData match;
+                    if (item.Name == null || !saved.TryGetValue(item.Name.Trim(), out match)) continue;
+                    if (!string.IsNullOrWhiteSpace(match.IconUrl)) item.IconUrl = match.IconUrl;
+                    item.GlobalPercent = match.GlobalPercent;
+                }
+                log($"Using {recomp.Count} RecompLauncher achievements for {game.Name}");
+                return recomp;
+            }
+            return achievements;
+        }
+
+        private List<AchievementData> GetAchievementPluginData(Game game)
         {
             log($"Retrieving achievements for game {game.Name} (ID: {game.Id}, PlayniteAchievements: {isPlayniteAchievementsAvailable}, SuccessStory: {isSuccessStoryAvailable})");
             var achievements = new List<AchievementData>();
@@ -6172,6 +6376,82 @@ namespace PlayniteGameOverlay
                     try { Breadcrumb.Write("Achievements: refresh FAILED: " + inner.GetType().Name + ": " + inner.Message); } catch { }
                 }
             });
+        }
+
+        /// <summary>The menu action: every installed RecompNite game, with what each one got.</summary>
+        private void RefreshRecompAchievements()
+        {
+            var report = new List<string>();
+            var games = playniteAPI.Database.Games.Where(g => g.IsInstalled && RecompLauncherAchievements.IsRecompNiteGame(g))
+                .OrderBy(g => g.Name).ToList();
+            bool extension = playniteAPI.Addons.Plugins.Any(p => p.Id == playniteAchievementsId);
+            playniteAPI.Dialogs.ActivateGlobalProgress(progress =>
+            {
+                foreach (var game in games)
+                {
+                    if (progress.CancelToken.IsCancellationRequested) break;
+                    progress.Text = "Achievements: " + game.Name;
+                    SyncRecompAchievements(game, true);
+                    int count = 0;
+                    try { count = GetGameAchievements(game).Count; }
+                    catch (Exception ex) { logger.Warn(ex, "Could not count achievements for " + game.Name); }
+                    report.Add(game.Name + ": " + (count > 0 ? count.ToString() : "none found"));
+                }
+            }, new GlobalProgressOptions("Refreshing RecompNite achievements", true));
+            if (!extension) report.Insert(0, "Playnite Achievements is not loaded, so only the overlay shows these.\n");
+            string text = string.Join("\n", report);
+            logger.Info("RecompNite achievements refresh:\n" + text);
+            playniteAPI.Dialogs.ShowSelectableString(games.Count + " installed RecompNite games", "RecompNite achievements", text);
+        }
+
+        private readonly object _recompSyncLock = new object();
+
+        /// <summary>
+        /// Makes RecompNite's Xbox 360 ports readable for Playnite Achievements and asks it to refresh them, one at
+        /// a time and without a dialog. Null = every installed one. <paramref name="played"/>: refresh even a game
+        /// that is not an Xbox 360 port, since Playnite Achievements reads some others itself.
+        /// </summary>
+        private void SyncRecompAchievements(Game only, bool played = false)
+        {
+            try
+            {
+                lock (_recompSyncLock)
+                {
+                    var plugin = playniteAPI.Addons.Plugins.FirstOrDefault(p => p.Id == playniteAchievementsId);
+                    if (plugin == null) return;
+                    var games = only != null
+                        ? new List<Game> { only }
+                        : playniteAPI.Database.Games.Where(RecompLauncherAchievements.IsRecompNiteGame).ToList();
+                    foreach (var game in games)
+                    {
+                        if (RecompAchievementsSetup.Prepare(game, playniteAPI) | RecompOverlayAchievements.Export(game, playniteAPI) || played) // recomp-host
+                            RunAchievementsRefreshBlocking(plugin, new List<Guid> { game.Id }, null);
+                    }
+                }
+            }
+            catch (Exception ex) { logger.Warn("RecompNite achievements: " + ex.Message); }
+        }
+
+        /// <summary>
+        /// Playnite Achievements only notices games a library add-on imports, so ask for ours. One game at a
+        /// time, so that one without achievements does not use up the time limit of the others.
+        /// </summary>
+        private void RequestSteamAchievements(List<Guid> ids)
+        {
+            if (Settings?.LocalStoreDownloadAchievements != true) return;
+            var plugin = playniteAPI.Addons.Plugins.FirstOrDefault(p => p.Id == playniteAchievementsId);
+            if (plugin == null) return;
+            Action<GlobalProgressActionArgs> work = progress =>
+            {
+                foreach (var id in ids)
+                {
+                    if (progress != null && progress.CancelToken.IsCancellationRequested) return;
+                    RunAchievementsRefreshBlocking(plugin, new List<Guid> { id }, progress);
+                }
+            };
+            OverlayProgressDialog.Run(playniteAPI, work,
+                new GlobalProgressOptions("Downloading achievements", true) { IsIndeterminate = true },
+                Settings.ShowMetadataDownloadProgress);
         }
 
         private void RunAchievementsRefreshBlocking(Plugin plugin, List<Guid> ids, GlobalProgressActionArgs progress)
@@ -8322,6 +8602,14 @@ namespace PlayniteGameOverlay
             set => SetValue(ref _autoDownloadMetadataForCustomGames, value);
         }
 
+        private bool _steamImportEnabled;
+        /// <summary>Add new Steam games on start and on library refresh, without signing in.</summary>
+        public bool SteamImportEnabled
+        {
+            get => _steamImportEnabled;
+            set => SetValue(ref _steamImportEnabled, value);
+        }
+
         private bool _showMetadataDownloadProgress = true;
         /// <summary>Show Playnite's progress dialog while downloading game metadata.</summary>
         public bool ShowMetadataDownloadProgress
@@ -9131,6 +9419,7 @@ namespace PlayniteGameOverlay
         private bool _autoPcPlatformForNewGamesBackup;
         private bool _autoDownloadMetadataForCustomGamesBackup;
         private bool _showMetadataDownloadProgressBackup;
+        private bool _steamImportEnabledBackup;
         private bool _localStoreEnabledBackup;
         private string _localGamesFolderBackup;
         private bool _localStoreScanOnStartupBackup;
@@ -9222,6 +9511,7 @@ namespace PlayniteGameOverlay
                 AutoPcPlatformForNewGames = savedSettings.AutoPcPlatformForNewGames;
                 AutoDownloadMetadataForCustomGames = savedSettings.AutoDownloadMetadataForCustomGames;
                 ShowMetadataDownloadProgress = savedSettings.ShowMetadataDownloadProgress;
+                SteamImportEnabled = savedSettings.SteamImportEnabled;
                 LocalStoreEnabled = savedSettings.LocalStoreEnabled;
                 LocalGamesFolder = savedSettings.LocalGamesFolder;
                 LocalStoreScanOnStartup = savedSettings.LocalStoreScanOnStartup;
@@ -9541,6 +9831,7 @@ namespace PlayniteGameOverlay
             _autoPcPlatformForNewGamesBackup = AutoPcPlatformForNewGames;
             _autoDownloadMetadataForCustomGamesBackup = AutoDownloadMetadataForCustomGames;
             _showMetadataDownloadProgressBackup = ShowMetadataDownloadProgress;
+            _steamImportEnabledBackup = SteamImportEnabled;
             _localStoreEnabledBackup = LocalStoreEnabled;
             _localGamesFolderBackup = LocalGamesFolder;
             _localStoreScanOnStartupBackup = LocalStoreScanOnStartup;
@@ -9656,6 +9947,7 @@ namespace PlayniteGameOverlay
             AutoPcPlatformForNewGames = _autoPcPlatformForNewGamesBackup;
             AutoDownloadMetadataForCustomGames = _autoDownloadMetadataForCustomGamesBackup;
             ShowMetadataDownloadProgress = _showMetadataDownloadProgressBackup;
+            SteamImportEnabled = _steamImportEnabledBackup;
             LocalStoreEnabled = _localStoreEnabledBackup;
             LocalGamesFolder = _localGamesFolderBackup;
             LocalStoreScanOnStartup = _localStoreScanOnStartupBackup;
@@ -9738,6 +10030,7 @@ namespace PlayniteGameOverlay
             plugin.ApplySteamInstantPlayPolicy();
             plugin.ApplyTopBarVisibility();
             plugin.ApplyAutoGameLinks();
+            if (SteamImportEnabled && !_steamImportEnabledBackup) plugin.CheckSteamGames(); // steam-import: just turned on
         }
 
         public bool VerifySettings(out List<string> errors)

@@ -236,6 +236,13 @@
     <Compile Include="Logger.cs" />
     <Compile Include="GlobalKeyboardHook.cs" />
     <Compile Include="SteamInstantPlay.cs" />
+    <Compile Include="SteamLocalLibrary.cs" />
+    <Compile Include="SteamLibraryImport.cs" />
+    <Compile Include="SteamLicenses.cs" />
+    <Compile Include="SteamImportMetadata.cs" />
+    <Compile Include="SteamStoreMetadata.cs" />
+    <Compile Include="SteamStandInLibrary.cs" />
+    <Compile Include="SteamFallbackActions.cs" />
     <Compile Include="CompleteUninstall.cs" />
     <Compile Include="OverlayTheme.cs" />
     <Compile Include="AppearancePalette.cs" />
@@ -253,6 +260,12 @@
     <Compile Include="PlayniteAchievementsSqliteReader.cs" />
     <Compile Include="LocalGamesStore.cs" />
     <Compile Include="RecompLocations.cs" />
+    <Compile Include="RecompAchievementsSetup.cs" />
+    <Compile Include="RecompLauncherAchievements.cs" />
+    <Compile Include="RecompXbox360Achievements.cs" />
+    <Compile Include="RecompOverlayAchievements.cs" />
+    <Compile Include="RecompPs4Trophies.cs" />
+    <Compile Include="RecompListFetch.cs" />
     <Compile Include="EmulatorLocations.cs" />
     <Compile Include="InstallSizeFiller.cs" />
     <Compile Include="OverlayRtssController.cs" />
@@ -283,6 +296,7 @@
     <Compile Include="UnrealPause.cs" />
     <Compile Include="SonyHidGuidePoller.cs" />
     <Compile Include="DesktopControllerNav.cs" />
+    <Compile Include="DesktopSidebarNav.cs" />
     <Compile Include="CursorAutoHide.cs" />
   </ItemGroup>
   <ItemGroup>

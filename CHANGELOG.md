@@ -1,10 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Unreal Engine and Easy Anti-Cheat games are no longer minimized when the overlay opens
+- Exophase rarity and pictures for PS4 ports
+- Achievement pictures from the list, and a "Refresh RecompNite achievements" menu item
+- Achievement lists for RecompNite games are downloaded automatically
+- Trophies of native PS4 ports (Shadow of the Colossus, Bloodborne ports) in the overlay and Playnite Achievements
+
 ## 1.0.4
 
 ### New
+- Desktop controller navigation for the sidebar and sidebar pages such as RecompNite
+- Achievements for RecompNite games, read from RecompLauncher
 - Option to block controller input to the game while the overlay is open (experimental, can be turned off per game)
 - Option to disable controller rumble
+- Import Steam games, installed or not, without signing in (main menu)
 - Run all games on the NVIDIA GPU (PCs with integrated graphics), through Windows settings, the NVIDIA Control Panel or both
 - Better save and config folder detection for RecompNite games, recomps and unofficial ports
 - Local games get their real titles from game files

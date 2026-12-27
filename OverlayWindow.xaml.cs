@@ -1006,11 +1006,8 @@ namespace PlayniteGameOverlay
                 }
                 exclusive = WindowHelper.IsFullscreenGameNeedingFallback(detectHwnd);
             }
-            // Games that must not be suspended are minimized like exclusive-fullscreen games instead.
-            bool minimizeInstead = UnrealPause.ShouldMinimizeInstead(Settings, ViewModel); // unreal-pause
-            if (!wasOpen && minimizeInstead) exclusive = true; // unreal-pause
             _exclusiveMode = exclusive;
-            Breadcrumb.Write("ShowOverlay exclusive=" + exclusive + " wasOpen=" + wasOpen + " minimizeInstead=" + minimizeInstead);
+            Breadcrumb.Write("ShowOverlay exclusive=" + exclusive + " wasOpen=" + wasOpen);
 
             ApplyTheme(Settings);
             _overlayShownUtc = DateTime.UtcNow;
