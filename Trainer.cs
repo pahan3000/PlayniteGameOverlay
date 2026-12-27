@@ -115,6 +115,17 @@ Alt+Num 7|FOV|100";
             return found;
         }
 
+        /// <summary>FLiNG publishes no starting values, so the cheats that take a number start from these.</summary>
+        private static double? StartingValue(string name)
+        {
+            var n = (name ?? "").ToLowerInvariant();
+            if (n.Contains("fov")) return 90;
+            if (n.Contains("gravity")) return 1;
+            if (n.Contains("multiplier") || n.Contains("speed")) return 2;
+            if (n.StartsWith("edit ") || n.StartsWith("set ")) return 999;
+            return null;
+        }
+
         /// <summary>Virtual keys for a hotkey, modifiers first; null for a key this panel does not know.</summary>
         public static List<byte> KeyCodes(string text)
         {
@@ -412,8 +423,9 @@ Alt+Num 7|FOV|100";
                     var on = new HashSet<string>();
                     var values = new Dictionary<string, double>();
                     Load(game, on, values);
-                    var note = textBlock("Cheats are switched when the overlay closes.");
+                    var note = textBlock("Cheats are switched when the overlay closes. Numbers are saved for you to type into the trainer.");
                     note.FontSize = 12;
+                    note.TextWrapping = TextWrapping.Wrap;
                     note.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
                     stack.Children.Add(note);
                     foreach (var cheat in cheats)
@@ -426,6 +438,29 @@ Alt+Num 7|FOV|100";
                             Save(game, on, values);
                         };
                         stack.Children.Add(box);
+                        if (cheat.Default == null) continue;
+                        double number;
+                        if (!values.TryGetValue(cheat.Keys, out number)) number = cheat.Default.Value;
+                        var field = new System.Windows.Controls.TextBox
+                        {
+                            Text = number.ToString(CultureInfo.InvariantCulture),
+                            Width = 110,
+                            HorizontalAlignment = HorizontalAlignment.Left,
+                            Margin = new Thickness(0, 4, 0, 4),
+                            Padding = new Thickness(6, 3, 6, 3)
+                        };
+                        field.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "ReShadeText");
+                        field.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "UiCard");
+                        field.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "UiBorder");
+                        field.TextChanged += (a, e) =>
+                        {
+                            double typed;
+                            if (!double.TryParse(field.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out typed)) return;
+                            Load(game, on, values);
+                            values[cheat.Keys] = typed;
+                            Save(game, on, values);
+                        };
+                        stack.Children.Add(field);
                     }
                 };
                 fill(null);
@@ -460,7 +495,7 @@ Alt+Num 7|FOV|100";
                 {
                     Keys = parts[0].Trim(),
                     Name = parts[1].Trim(),
-                    Default = has ? (double?)double.Parse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture) : null
+                    Default = has ? (double?)double.Parse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture) : StartingValue(parts[1].Trim())
                 });
             }
             return found;
