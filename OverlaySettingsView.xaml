@@ -348,16 +348,6 @@
             </DockPanel>
           </Border>
           <!-- /pad-gate -->
-          <!-- trainer -->
-          <Border Style="{StaticResource SettingRow}">
-            <DockPanel>
-              <StackPanel>
-                <CheckBox Content="Trainer button in the overlay" IsChecked="{Binding ShowTrainerButton}" Margin="0"/>
-                <TextBlock Style="{StaticResource SettingNote}" Text="Download and start FLiNG trainers from the overlay. Nothing is downloaded until you press Download. Off also stops trainers from starting with games."/>
-              </StackPanel>
-            </DockPanel>
-          </Border>
-          <!-- /trainer -->
           <!-- hotkeys-layout: the PrintScreen remap now lives under Hotkeys > Keyboard -->
           <Border Style="{StaticResource SettingRow}">
             <DockPanel>
@@ -1482,6 +1472,23 @@
                 <TextBlock Style="{StaticResource SettingNote}" Text="Keeps a short log of what the overlay does. Helpful if Playnite crashes. The pad gate always writes its own logs (padgate.log from Playnite, padgate-proxy.log from inside the game) to the same folder."/>
               </StackPanel>
             </DockPanel>
+          </Border>
+        </StackPanel>
+      </Expander>
+      <!-- Trainer -->
+      <Expander IsExpanded="False" Margin="0,0,0,8">
+        <Expander.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Win11OutlineIcon}" Data="M13,2 L4,14 L11,14 L10,22 L20,9 L13,9 Z"/>
+            <TextBlock Text="Trainer" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Expander.Header>
+        <StackPanel Margin="0">
+          <Border Style="{StaticResource SettingRow}">
+            <StackPanel>
+              <CheckBox Content="Trainer button in the overlay" IsChecked="{Binding ShowTrainerButton}" Margin="0"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Start a game and open the overlay: the Trainer button is above Exit Game. Download, start and remove the game's FLiNG trainer there. Off also stops trainers from starting with games."/>
+            </StackPanel>
           </Border>
         </StackPanel>
       </Expander>
