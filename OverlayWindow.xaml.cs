@@ -1008,6 +1008,7 @@ namespace PlayniteGameOverlay
             }
             _exclusiveMode = exclusive;
             Breadcrumb.Write("ShowOverlay exclusive=" + exclusive + " wasOpen=" + wasOpen);
+            if (!wasOpen) TrainerOnShow(); // trainer
 
             ApplyTheme(Settings);
             _overlayShownUtc = DateTime.UtcNow;
@@ -1941,6 +1942,7 @@ namespace PlayniteGameOverlay
             // overlay has to bring it back (non-exclusive games are simply uncovered). Callers that
             // set Active=false first (park/suspend) own the game window and are left alone.
             Breadcrumb.Write("Hide overlay exclusive=" + _exclusiveMode);
+            if (IsVisible) TrainerOnHide(); // trainer
             Unstash();
             InputPaused = false;
             bool restoreExclusiveGame = _exclusiveMode && Active;
@@ -2553,6 +2555,7 @@ namespace PlayniteGameOverlay
                 UIElement target = ReferenceEquals(panel, MainActionsPanel) ? (UIElement)FindFirstFocusableButton(MainActionsPanel)
                     : ReferenceEquals(panel, AudioPanel) ? (UIElement)GameVolumeSlider
                     : ReferenceEquals(panel, FpsPanel) ? FindFirstFocusableButton(FpsPanel)
+                    : ReferenceEquals(panel, _trainerPanel) ? FindFirstFocusableButton(_trainerPanel) // trainer
                     : panel;
                 if (target != null && target.IsVisible && target.IsEnabled && target.Focusable)
                 {
@@ -2569,6 +2572,7 @@ namespace PlayniteGameOverlay
             if (MainActionsPanel != null && MainActionsPanel.IsVisible && MainActionsPanel.IsEnabled &&
                 FindFirstFocusableButton(MainActionsPanel) != null)
                 list.Add(MainActionsPanel);
+            if (_trainerPanel != null && _trainerPanel.IsVisible) list.Add(_trainerPanel); // trainer
             if (AchievementPanel != null && AchievementPanel.IsVisible && AchievementPanel.IsEnabled)
                 list.Add(AchievementPanel);
             if (FpsPanel != null && FpsPanel.IsVisible && FpsPanel.IsEnabled && FindFirstFocusableButton(FpsPanel) != null)
@@ -2660,6 +2664,8 @@ namespace PlayniteGameOverlay
                     return;
                 }
 
+                if (TryAdjustTrainerValue(-1)) return; // trainer
+
                 if (TryAdjustFocusedSlider(-1))
                 {
                     RememberLastFocus();
@@ -2686,6 +2692,8 @@ namespace PlayniteGameOverlay
                     CycleAchievementFilter(1);
                     return;
                 }
+
+                if (TryAdjustTrainerValue(1)) return; // trainer
 
                 if (TryAdjustFocusedSlider(1))
                 {

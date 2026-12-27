@@ -348,6 +348,16 @@
             </DockPanel>
           </Border>
           <!-- /pad-gate -->
+          <!-- trainer -->
+          <Border Style="{StaticResource SettingRow}">
+            <DockPanel>
+              <StackPanel>
+                <CheckBox Content="Trainer button in the overlay" IsChecked="{Binding ShowTrainerButton}" Margin="0"/>
+                <TextBlock Style="{StaticResource SettingNote}" Text="Download and start FLiNG trainers from the overlay. Nothing is downloaded until you press Download. Off also stops trainers from starting with games."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <!-- /trainer -->
           <!-- hotkeys-layout: the PrintScreen remap now lives under Hotkeys > Keyboard -->
           <Border Style="{StaticResource SettingRow}">
             <DockPanel>

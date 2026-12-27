@@ -293,6 +293,7 @@
     <Compile Include="PadGate.cs" /> <!-- pad-gate -->
     <Compile Include="VramBudget.cs" />
     <Compile Include="VramLog.cs" />
+    <Compile Include="Trainer.cs" />
     <Compile Include="GpuInfo.cs" />
     <EmbeddedResource Include="native\vramfix\vramfix.dll"><LogicalName>vramfix.dll</LogicalName></EmbeddedResource>
     <Compile Include="GpuDefault.cs" />

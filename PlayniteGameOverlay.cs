@@ -375,6 +375,7 @@ namespace PlayniteGameOverlay
             PadGate.Start(() => overlayWindow != null && (overlayWindow.Active || overlayWindow.ClosingGame), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId), () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateBlockRumble, () => Settings != null && Settings.PadGateEnabled && !Settings.IsPadGateOffFor(_padGateGameId) && Settings.PadGateRumbleInGame); // pad-gate (the per-game switch in the game's Controller section also takes effect at once for the running game)
             PowerPlans.RecoverAtStartup(GetPluginUserDataPath()); // power-plan
             VramLog.LogFolder = System.IO.Path.Combine(GetPluginUserDataPath(), "vramlogs"); // vram-log
+            Trainer.Folder = System.IO.Path.Combine(GetPluginUserDataPath(), "trainer"); // trainer
             GpuDefault.Init(playniteAPI, GetPluginUserDataPath(), () => ReadGpuGames(), Settings); // gpu-default
             GpuDefault.StartAuto(); // gpu-default: applies to new games automatically, no launch or button needed
 
@@ -3847,6 +3848,7 @@ namespace PlayniteGameOverlay
                 CpuAffinity.ApplyToRunningGame(Settings, args?.Game, startedPid, FindRunningGameProcess); // cpu-affinity
                 VramBudget.LearnFolder(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess, () => SaveSettingsSafely(Settings)); // vram-budget
                 VramLog.Start(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess); // vram-log
+                Trainer.GameStarted(Settings, args?.Game?.Id ?? Guid.Empty); // trainer
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarted(args?.Game, startedPid);
                 // Never track Playnite itself as the "game" process
@@ -4058,6 +4060,7 @@ namespace PlayniteGameOverlay
             if (RecompLauncherAchievements.IsRecompNiteGame(stopped))
                 System.Threading.Tasks.Task.Run(() => SyncRecompAchievements(stopped, true));
             Breadcrumb.Write("OnGameStopped " + (args?.Game?.Name ?? "?"));
+            Trainer.GameStopped(); // trainer
             PadGate.GameIsGated = false; // pad-gate
             long ignoredLinkLaunchGuard;
             _linkLaunchGuards.TryRemove(args?.Game?.Id ?? Guid.Empty, out ignoredLinkLaunchGuard);
@@ -9645,6 +9648,7 @@ namespace PlayniteGameOverlay
                 CpuAffinity_Load(savedSettings); // cpu-affinity
                 VramBudget_Load(savedSettings); // vram-budget
                 PadGate_Load(savedSettings); // pad-gate
+                ShowTrainerButton = savedSettings.ShowTrainerButton; // trainer
                 GpuDefault_Load(savedSettings); // gpu-default
                 if (savedSettings.HotkeyGameSettings != null)
                     HotkeyGameSettings = savedSettings.HotkeyGameSettings;
@@ -9910,6 +9914,7 @@ namespace PlayniteGameOverlay
             CpuAffinity_Backup(); // cpu-affinity
             VramBudget_Backup(); // vram-budget
             PadGate_Backup(); // pad-gate
+            _showTrainerButtonBackup = ShowTrainerButton; // trainer
             GpuDefault_Backup(); // gpu-default
             _volumeControlModeBackup = VolumeControlMode;
             _hotkeyGameSettingsBackup = HotkeyGameSettings;
@@ -10027,6 +10032,7 @@ namespace PlayniteGameOverlay
             CpuAffinity_Restore(); // cpu-affinity
             VramBudget_Restore(); // vram-budget
             PadGate_Restore(); // pad-gate
+            ShowTrainerButton = _showTrainerButtonBackup; // trainer
             GpuDefault_Restore(); // gpu-default
             VolumeControlMode = _volumeControlModeBackup;
             HotkeyGameSettings = _hotkeyGameSettingsBackup;

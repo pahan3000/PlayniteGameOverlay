@@ -1,0 +1,663 @@
+// Trainer panel: downloads and starts a FLiNG trainer per game, and switches a running FLiNG trainer by pressing its own numpad hotkeys, and remembers per game
+// what was on and which values were picked. The overlay cannot read the trainer or type into its value boxes,
+// so values are only kept as a note. Main files only carry hooks marked "// trainer".
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Button = System.Windows.Controls.Button;
+using Border = System.Windows.Controls.Border;
+using Panel = System.Windows.Controls.Panel;
+using ScrollViewer = System.Windows.Controls.ScrollViewer;
+using ScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility;
+using StackPanel = System.Windows.Controls.StackPanel;
+using TextBlock = System.Windows.Controls.TextBlock;
+using IOPath = System.IO.Path;
+using File = System.IO.File;
+using Directory = System.IO.Directory;
+
+namespace PlayniteGameOverlay
+{
+    public sealed class Cheat
+    {
+        public string Keys;
+        public string Name;
+        public double? Default;
+    }
+
+    public partial class OverlaySettings
+    {
+        private bool _showTrainerButton = true;
+        private bool _showTrainerButtonBackup = true;
+
+        /// <summary>The Trainer button in the overlay, and "start with the game". Off hides both.</summary>
+        public bool ShowTrainerButton
+        {
+            get => _showTrainerButton;
+            set => SetValue(ref _showTrainerButton, value);
+        }
+    }
+
+    public sealed class TrainerInfo
+    {
+        public string Exe;
+        public bool Auto;
+    }
+
+    public static class Trainer
+    {
+        public static string Folder;
+
+        // Cronos: The New Dawn, FLiNG "Plus 27" trainer
+        private const string Cronos = @"Num 1|God Mode / Ignore Hits
+Num 2|Infinite Health
+Num 3|Infinite Ammo
+Num 4|No Reload
+Num 5|Super Accuracy
+Num 6|No Recoil
+Num 7|Rapid Fire
+Num 8|Instant Charge Shoot
+Num 9|Infinite Throwables
+Num 0|One Hit Kills
+Num .|Damage Multiplier|2
+Num +|Defense Multiplier|2
+Ctrl+Num 1|Edit Energy|9999999
+Ctrl+Num 2|Edit Core|99
+Ctrl+Num 3|Edit Chemicals|99
+Ctrl+Num 4|Edit Metal Scraps|99
+Ctrl+Num 5|Energy Pickup Multiplier|2
+Ctrl+Num 6|Infinite Consumables
+Ctrl+Num 7|No Crafting Requirement
+Ctrl+Num 8|Upgrade Without Core
+Alt+Num 1|Increase Resource Cap|100
+Alt+Num 2|Edit Inventory Size|100
+Alt+Num 3|Movement Speed|2
+Alt+Num 4|Player Speed|2
+Alt+Num 5|AI Speed|0.5
+Alt+Num 6|Game Speed|2.5
+Alt+Num 7|FOV|100";
+
+        /// <summary>Virtual keys for a hotkey, modifiers first; null for a key this panel does not know.</summary>
+        public static List<byte> KeyCodes(string text)
+        {
+            var rest = (text ?? "").Replace(" ", "").ToLowerInvariant();
+            var codes = new List<byte>();
+            if (rest.StartsWith("ctrl+")) { codes.Add(0x11); rest = rest.Substring(5); }
+            if (rest.StartsWith("alt+")) { codes.Add(0x12); rest = rest.Substring(4); }
+            if (!rest.StartsWith("num")) return null;
+            rest = rest.Substring(3);
+            if (rest.Length != 1) return null;
+            if (rest[0] >= '0' && rest[0] <= '9') codes.Add((byte)(0x60 + (rest[0] - '0')));
+            else if (rest == ".") codes.Add(0x6E);
+            else if (rest == "+") codes.Add(0x6B);
+            else if (rest == "-") codes.Add(0x6D);
+            else if (rest == "*") codes.Add(0x6A);
+            else if (rest == "/") codes.Add(0x6F);
+            else return null;
+            return codes;
+        }
+
+        private const string Site = "https://flingtrainer.com/";
+        private static int _startGeneration;
+        private static readonly HashSet<Guid> Busy = new HashSet<Guid>();
+
+        public static bool Downloading(Guid game) { lock (Busy) return Busy.Contains(game); }
+
+        private static string DirFor(Guid game) => IOPath.Combine(Folder, game.ToString());
+
+        /// <summary>The game's trainer, or null. trainer.cfg holds "exe=" (inside the folder) and "auto=0|1".</summary>
+        public static TrainerInfo Get(Guid game)
+        {
+            try
+            {
+                if (Folder == null || game == Guid.Empty) return null;
+                string rel = null;
+                bool auto = false;
+                foreach (var line in File.ReadAllLines(IOPath.Combine(DirFor(game), "trainer.cfg")))
+                {
+                    if (line.StartsWith("exe=")) rel = line.Substring(4).Trim();
+                    else if (line.StartsWith("auto=")) auto = line.Substring(5).Trim() == "1";
+                }
+                if (string.IsNullOrEmpty(rel) || IOPath.IsPathRooted(rel) || rel.Contains("..")) return null;
+                var exe = IOPath.Combine(DirFor(game), rel);
+                return File.Exists(exe) ? new TrainerInfo { Exe = exe, Auto = auto } : null;
+            }
+            catch { return null; }
+        }
+
+        private static void WriteConfig(string dir, string exe, bool auto)
+        {
+            File.WriteAllText(IOPath.Combine(dir, "trainer.cfg"), "exe=" + exe.Substring(dir.Length + 1) + "\nauto=" + (auto ? "1" : "0") + "\n");
+        }
+
+        public static void SetAuto(Guid game, bool auto)
+        {
+            var info = Get(game);
+            if (info != null) try { WriteConfig(DirFor(game), info.Exe, auto); } catch { }
+        }
+
+        public static void Remove(Guid game)
+        {
+            try { Directory.Delete(DirFor(game), true); } catch (Exception ex) { Breadcrumb.Write("Trainer: could not remove: " + ex.Message); }
+        }
+
+        /// <summary>Takes a bare .exe or a .zip / .rar / .7z. The old trainer is only replaced when the new one unpacked.</summary>
+        public static void Import(Guid game, string source)
+        {
+            var dir = DirFor(game);
+            var temp = dir + ".new";
+            if (Directory.Exists(temp)) Directory.Delete(temp, true);
+            Directory.CreateDirectory(temp);
+            try
+            {
+                if (string.Equals(IOPath.GetExtension(source), ".exe", StringComparison.OrdinalIgnoreCase))
+                    File.Copy(source, IOPath.Combine(temp, IOPath.GetFileName(source)));
+                else if (Run("tar.exe", "-xf \"" + source + "\" -C \"" + temp + "\"") != 0)
+                    throw new Exception("Windows could not open the archive. Unpack it and import the .exe");
+
+                var skip = new[] { "unins", "vcredist", "vc_redist", "dotnet", "directx", "dxsetup", "crashpad" };
+                var exe = Directory.GetFiles(temp, "*.exe", System.IO.SearchOption.AllDirectories)
+                    .Where(f => !skip.Any(s => IOPath.GetFileName(f).ToLowerInvariant().Contains(s)))
+                    .OrderByDescending(f => IOPath.GetFileName(f).IndexOf("trainer", StringComparison.OrdinalIgnoreCase) >= 0)
+                    .ThenByDescending(f => new System.IO.FileInfo(f).Length)
+                    .FirstOrDefault();
+                if (exe == null) throw new Exception("No program (.exe) found in it");
+
+                bool auto = Get(game)?.Auto ?? false;
+                var relative = exe.Substring(temp.Length + 1);
+                if (Directory.Exists(dir)) Directory.Delete(dir, true); // fails while the old trainer runs
+                Directory.Move(temp, dir);
+                WriteConfig(dir, IOPath.Combine(dir, relative), auto);
+            }
+            finally { try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { } }
+        }
+
+        // curl.exe and tar.exe come with Windows 10 and later
+        private static int Run(string tool, string arguments)
+        {
+            using (var p = Process.Start(new ProcessStartInfo
+            {
+                FileName = IOPath.Combine(Environment.SystemDirectory, tool),
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }))
+            {
+                if (p.WaitForExit(200000)) return p.ExitCode;
+                p.Kill();
+                return -1;
+            }
+        }
+
+        private static void Fetch(string url, string referer, string file)
+        {
+            int code = Run("curl.exe", "-fsSL --proto =https --proto-redir =https --connect-timeout 15 --max-time 180 --max-filesize 200000000"
+                + " -A \"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0\""
+                + " -e \"" + referer + "\" -o \"" + file + "\" \"" + url.Replace("\"", "%22") + "\"");
+            if (code != 0) throw new Exception(code == 22 ? "FLiNG refused the request. Use Find on FLiNG and Import" : "Could not reach FLiNG (curl " + code + ")");
+        }
+
+        public static string SearchUrl(string game)
+        {
+            var name = Regex.Replace(Regex.Replace(game ?? "", "[\u2122\u00AE\u00A9]", ""), "\\s+", " ").Trim();
+            return Site + "?s=" + Uri.EscapeDataString(name);
+        }
+
+        private static string Plain(string name)
+        {
+            var s = name.ToLowerInvariant().Replace("&", " and ");
+            s = Regex.Replace(s, "['\u2019\u2122\u00AE\u00A9]", "");
+            return Regex.Replace(s, @"[^\p{L}\p{Nd}]+", " ").Trim();
+        }
+
+        private static IEnumerable<KeyValuePair<string, string>> Links(string html, string prefix)
+        {
+            foreach (Match m in Regex.Matches(html, "<a\\s[^>]*?href=[\"'](" + Regex.Escape(prefix) + "[^\"'<>\\s]+)[\"'][^>]*>(.*?)</a>",
+                RegexOptions.IgnoreCase | RegexOptions.Singleline))
+            {
+                var text = System.Net.WebUtility.HtmlDecode(Regex.Replace(m.Groups[2].Value, "<[^>]*>", "")).Trim();
+                if (text.Length > 0) yield return new KeyValuePair<string, string>(m.Groups[1].Value, text);
+            }
+        }
+
+        /// <summary>Finds, downloads and imports the newest trainer. Only an exact game name counts.</summary>
+        private static void Download(Guid game, string title)
+        {
+            var work = DirFor(game) + ".dl";
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+            Directory.CreateDirectory(work);
+            try
+            {
+                var html = IOPath.Combine(work, "page.html");
+                var search = SearchUrl(title);
+                Fetch(search, Site, html);
+                var wanted = new List<string> { Plain(title) };
+                foreach (var edition in new[] { " deluxe edition", " definitive edition", " complete edition", " ultimate edition", " game of the year edition", " goty edition" })
+                    if (wanted[0].EndsWith(edition)) wanted.Add(wanted[0].Substring(0, wanted[0].Length - edition.Length));
+                var found = Links(File.ReadAllText(html), Site + "trainer/").ToList();
+                var page = wanted.Select(w => found.FirstOrDefault(l => Plain(l.Value) == w + " trainer").Key).FirstOrDefault(k => k != null);
+                if (page == null) throw new Exception("No FLiNG trainer named exactly \u201C" + title + "\u201D. Use Find on FLiNG and Import");
+
+                Fetch(page, search, html);
+                var link = Links(File.ReadAllText(html), Site + "downloads/").FirstOrDefault().Key; // newest first
+                if (link == null) throw new Exception("No download on FLiNG's page. Use Find on FLiNG and Import");
+
+                var raw = IOPath.Combine(work, "file");
+                Fetch(link, page, raw);
+                var head = new byte[4];
+                using (var stream = File.OpenRead(raw)) stream.Read(head, 0, 4);
+                var magic = BitConverter.ToString(head);
+                var ext = magic.StartsWith("50-4B") ? ".zip" : magic == "52-61-72-21" ? ".rar" : magic.StartsWith("37-7A") ? ".7z" : magic.StartsWith("4D-5A") ? ".exe" : null;
+                if (ext == null) throw new Exception("FLiNG sent a web page instead of the file. Use Find on FLiNG and Import");
+
+                var file = IOPath.Combine(work, "FLiNG Trainer" + ext);
+                File.Move(raw, file);
+                Import(game, file);
+            }
+            finally { try { Directory.Delete(work, true); } catch { } }
+        }
+
+        /// <summary>Downloads in the background; done gets null, or what went wrong.</summary>
+        public static void StartDownload(Guid game, string title, Action<string> done)
+        {
+            lock (Busy) if (!Busy.Add(game)) return;
+            Task.Run(() =>
+            {
+                string error = null;
+                try { Download(game, title); }
+                catch (Exception ex) { error = ex.Message; try { Breadcrumb.Write("Trainer download: " + ex.Message); } catch { } }
+                lock (Busy) Busy.Remove(game);
+                done(error);
+            });
+        }
+
+        public static void Start(Guid game)
+        {
+            var info = Get(game);
+            if (info == null) return;
+            try
+            {
+                // the shell shows the administrator prompt trainers ask for
+                Process.Start(new ProcessStartInfo { FileName = info.Exe, WorkingDirectory = IOPath.GetDirectoryName(info.Exe), UseShellExecute = true });
+            }
+            catch (Exception ex) { try { Breadcrumb.Write("Trainer start: " + ex.Message); } catch { } }
+        }
+
+        /// <summary>"Start with the game": waits for the game to be up, as trainers look for its window.</summary>
+        public static void GameStarted(OverlaySettings settings, Guid game)
+        {
+            int generation = Interlocked.Increment(ref _startGeneration);
+            if (settings?.ShowTrainerButton != true || !(Get(game)?.Auto ?? false)) return;
+            Task.Delay(12000).ContinueWith(_ => { if (generation == _startGeneration && !Running()) Start(game); });
+        }
+
+        public static void GameStopped() { Interlocked.Increment(ref _startGeneration); }
+
+        private static string FileFor(Guid game, string extension) => IOPath.Combine(Folder, game + extension);
+
+        /// <summary>trainer\&lt;game id&gt;.options ("hotkey|name|default" per line) wins; Cronos is built in.</summary>
+        public static List<Cheat> List(Guid game, string title)
+        {
+            var found = new List<Cheat>();
+            if (Folder == null || game == Guid.Empty) return found;
+            string text = null;
+            try { if (File.Exists(FileFor(game, ".options"))) text = File.ReadAllText(FileFor(game, ".options")); } catch { }
+            if (text == null && (title ?? "").IndexOf("cronos", StringComparison.OrdinalIgnoreCase) >= 0) text = Cronos;
+            if (text == null) return found;
+            foreach (var line in text.Split('\n'))
+            {
+                var parts = line.Trim().Split('|');
+                if (parts.Length < 2 || KeyCodes(parts[0]) == null) continue;
+                double value;
+                bool has = parts.Length > 2 && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+                found.Add(new Cheat
+                {
+                    Keys = parts[0].Trim(),
+                    Name = parts[1].Trim(),
+                    Default = has ? (double?)double.Parse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture) : null
+                });
+            }
+            return found;
+        }
+
+        public static void Load(Guid game, HashSet<string> on, Dictionary<string, double> values)
+        {
+            on.Clear();
+            values.Clear();
+            try
+            {
+                if (!File.Exists(FileFor(game, ".saved"))) return;
+                foreach (var line in File.ReadAllLines(FileFor(game, ".saved")))
+                {
+                    var parts = line.Split('|');
+                    double value;
+                    if (parts.Length == 2 && parts[0] == "on") on.Add(parts[1]);
+                    else if (parts.Length == 3 && parts[0] == "value" && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                        values[parts[1]] = value;
+                }
+            }
+            catch { }
+        }
+
+        public static void Save(Guid game, HashSet<string> on, Dictionary<string, double> values)
+        {
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                File.WriteAllLines(FileFor(game, ".saved"), on.Select(k => "on|" + k)
+                    .Concat(values.Select(v => "value|" + v.Key + "|" + v.Value.ToString(CultureInfo.InvariantCulture))).ToArray());
+            }
+            catch (Exception ex) { try { Breadcrumb.Write("Trainer: could not save: " + ex.Message); } catch { } }
+        }
+
+        // What has been switched on in the trainer that runs now.
+        private static readonly HashSet<string> SentKeys = new HashSet<string>();
+        private static int _trainerPid;
+        private static readonly object Gate = new object();
+
+        /// <summary>True while a trainer runs. A restarted trainer has everything off.</summary>
+        public static bool Running()
+        {
+            int pid = 0;
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    // the lowest id, so that the answer does not change with the order of the list
+                    if (p.ProcessName.IndexOf("trainer", StringComparison.OrdinalIgnoreCase) >= 0 && (pid == 0 || p.Id < pid)) pid = p.Id;
+                }
+            }
+            lock (Gate)
+            {
+                if (pid != _trainerPid) SentKeys.Clear();
+                _trainerPid = pid;
+            }
+            return pid != 0;
+        }
+
+        public static void ForgetSent() { lock (Gate) SentKeys.Clear(); }
+
+        [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint type);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+
+        private static void Press(List<byte> codes)
+        {
+            foreach (var vk in codes) keybd_event(vk, (byte)MapVirtualKey(vk, 0), 0, UIntPtr.Zero);
+            Thread.Sleep(100);
+            for (int i = codes.Count - 1; i >= 0; i--) keybd_event(codes[i], (byte)MapVirtualKey(codes[i], 0), 2, UIntPtr.Zero);
+        }
+
+        /// <summary>After the overlay closed: presses the hotkeys that make the trainer match what is saved.</summary>
+        public static void Apply(Guid game, string title, int gamePid)
+        {
+            var list = List(game, title);
+            if (list.Count == 0) return;
+            var on = new HashSet<string>();
+            var values = new Dictionary<string, double>();
+            Load(game, on, values);
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (!Running()) return;
+                    List<Cheat> todo;
+                    lock (Gate) todo = list.Where(c => on.Contains(c.Keys) != SentKeys.Contains(c.Keys)).ToList();
+                    if (todo.Count == 0) return;
+
+                    // only type into the game: wait for it to be in front again
+                    uint front = 0;
+                    for (int i = 0; i < 30; i++)
+                    {
+                        Thread.Sleep(100);
+                        GetWindowThreadProcessId(GetForegroundWindow(), out front);
+                        if (front == (uint)gamePid && i >= 7) break;
+                    }
+                    if (front != (uint)gamePid) { Breadcrumb.Write("Trainer: game not in front, keys not sent"); return; }
+
+                    foreach (var cheat in todo)
+                    {
+                        GetWindowThreadProcessId(GetForegroundWindow(), out front);
+                        if (front != (uint)gamePid) return;
+                        Press(KeyCodes(cheat.Keys));
+                        lock (Gate) { if (!SentKeys.Remove(cheat.Keys)) SentKeys.Add(cheat.Keys); }
+                        Breadcrumb.Write("Trainer: pressed " + cheat.Keys);
+                        Thread.Sleep(250);
+                    }
+                }
+                catch (Exception ex) { try { Breadcrumb.Write("Trainer: " + ex.Message); } catch { } }
+            });
+        }
+    }
+
+    public partial class OverlayWindow
+    {
+        private Button _trainerButton;
+        private Border _trainerPanel;
+        private StackPanel _trainerRows;
+        private TextBlock _trainerStatus;
+        private List<Cheat> _cheats = new List<Cheat>();
+        private readonly HashSet<string> _cheatsOn = new HashSet<string>();
+        private readonly Dictionary<string, double> _cheatValues = new Dictionary<string, double>();
+
+        /// <summary>Called when the overlay opens: shows the Trainer button for games that have a list.</summary>
+        private void TrainerOnShow()
+        {
+            try
+            {
+                CloseTrainerPanel(false);
+                _cheats = ViewModel == null ? new List<Cheat>() : Trainer.List(ViewModel.GameId, ViewModel.GameTitle);
+                bool show = Settings?.ShowTrainerButton == true && ViewModel != null && ViewModel.GameId != Guid.Empty && Trainer.Folder != null;
+                if (_trainerButton == null && show)
+                {
+                    var actions = CloseGameButton.Parent as Panel;
+                    if (actions == null) return;
+                    _trainerButton = TrainerStyledButton("Trainer", 70, 20);
+                    _trainerButton.Margin = new Thickness(0, 0, 0, 20);
+                    _trainerButton.Click += (s, e) => OpenTrainerPanel();
+                    actions.Children.Insert(actions.Children.IndexOf(CloseGameButton), _trainerButton);
+                }
+                if (_trainerButton != null) _trainerButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch (Exception ex) { Breadcrumb.Write("Trainer button failed: " + ex.Message); }
+        }
+
+        private void TrainerOnHide()
+        {
+            try
+            {
+                if (ViewModel == null || _cheats.Count == 0 || Settings?.ShowTrainerButton != true) return;
+                int pid = _gameWindowPid > 0 ? _gameWindowPid : ViewModel.ProcessId;
+                Trainer.Apply(ViewModel.GameId, ViewModel.GameTitle, pid);
+            }
+            catch (Exception ex) { Breadcrumb.Write("Trainer apply failed: " + ex.Message); }
+        }
+
+        private Button TrainerStyledButton(string text, double height, double size)
+        {
+            // the same look and focus highlight as the Exit Game button
+            return new Button
+            {
+                Style = CloseGameButton.Style,
+                Content = text,
+                Height = height,
+                Width = 260,
+                FontSize = size,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(14, 4, 14, 4)
+            };
+        }
+
+        private void OpenTrainerPanel()
+        {
+            var column = MainActionsPanel.Parent as Panel;
+            if (column == null) return;
+            if (_trainerPanel == null)
+            {
+                var stack = new StackPanel { Width = 260 };
+                _trainerStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 0, 4, 8) };
+                _trainerStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                var back = TrainerStyledButton("\u2190 Back", 40, 16);
+                back.Click += (s, e) => CloseTrainerPanel(true);
+                _trainerRows = new StackPanel();
+                stack.Children.Add(back);
+                stack.Children.Add(_trainerStatus);
+                stack.Children.Add(new ScrollViewer { MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _trainerRows });
+                _trainerPanel = new Border
+                {
+                    Width = 300,
+                    Padding = new Thickness(20),
+                    Margin = new Thickness(0, 0, 0, 16),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = stack
+                };
+                _trainerPanel.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
+                _trainerPanel.SetResourceReference(Border.BorderBrushProperty, "PanelBorderBrush");
+                _trainerPanel.SetResourceReference(Border.BorderThicknessProperty, "PanelBorderThickness");
+                _trainerPanel.SetResourceReference(Border.CornerRadiusProperty, "PanelCornerRadius");
+                column.Children.Insert(column.Children.IndexOf(MainActionsPanel), _trainerPanel);
+            }
+
+            FillTrainerRows(null);
+            MainActionsPanel.Visibility = Visibility.Collapsed;
+            _trainerPanel.Visibility = Visibility.Visible;
+            FocusFirstTrainerRow();
+        }
+
+        private void FocusFirstTrainerRow()
+        {
+            Dispatcher.BeginInvoke(new Action(() => (_trainerRows.Children.Count > 0 ? (UIElement)_trainerRows.Children[0] : _trainerPanel).Focus()), DispatcherPriority.Loaded);
+        }
+
+        private void AddTrainerAction(string text, Action<Button> click)
+        {
+            var button = TrainerStyledButton(text, 34, 14);
+            button.Click += (s, e) => click(button);
+            button.GotFocus += (s, e) => button.BringIntoView();
+            _trainerRows.Children.Add(button);
+        }
+
+        private void FillTrainerRows(string message)
+        {
+            var game = ViewModel.GameId;
+            var title = ViewModel.GameTitle;
+            var info = Trainer.Get(game);
+            bool busy = Trainer.Downloading(game);
+            Trainer.Load(game, _cheatsOn, _cheatValues);
+            _trainerStatus.Text = message ?? (busy ? "Downloading..."
+                : info == null ? "No trainer downloaded for this game."
+                : System.IO.Path.GetFileNameWithoutExtension(info.Exe));
+            _trainerRows.Children.Clear();
+
+            if (info != null)
+            {
+                AddTrainerAction("Start trainer", b => { Hide(); Trainer.Start(game); });
+                AddTrainerAction("Start with game: " + (info.Auto ? "On" : "Off"), b =>
+                {
+                    bool auto = !(Trainer.Get(game)?.Auto ?? false);
+                    Trainer.SetAuto(game, auto);
+                    b.Content = "Start with game: " + (auto ? "On" : "Off");
+                });
+            }
+            if (!busy)
+            {
+                AddTrainerAction(info == null ? "Download from FLiNG" : "Update from FLiNG", b =>
+                {
+                    Trainer.StartDownload(game, title, error => Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (ViewModel == null || ViewModel.GameId != game || _trainerPanel.Visibility != Visibility.Visible) return;
+                        FillTrainerRows(error ?? "Trainer ready.");
+                        FocusFirstTrainerRow();
+                    })));
+                    FillTrainerRows(null);
+                    FocusFirstTrainerRow();
+                });
+                AddTrainerAction("Find on FLiNG", b =>
+                {
+                    Hide();
+                    try { Process.Start(new ProcessStartInfo { FileName = Trainer.SearchUrl(title), UseShellExecute = true }); } catch { }
+                });
+                AddTrainerAction("Import file...", b =>
+                {
+                    Hide();
+                    var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Trainer|*.exe;*.zip;*.rar;*.7z" };
+                    if (dialog.ShowDialog() != true) return;
+                    try { Trainer.Import(game, dialog.FileName); }
+                    catch (Exception ex) { MessageBox.Show(ex.Message, "Trainer"); }
+                });
+            }
+            if (info != null && !busy)
+            {
+                AddTrainerAction("Remove trainer", b =>
+                {
+                    if ((string)b.Content != "Press again to remove") { b.Content = "Press again to remove"; return; }
+                    Trainer.Remove(game);
+                    FillTrainerRows(null);
+                    FocusFirstTrainerRow();
+                });
+            }
+            if (_cheats.Count > 0)
+            {
+                _trainerRows.Children.Add(new TextBlock { Text = "Cheats are switched when the overlay closes. Type values in the trainer.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 10, 4, 6), Foreground = _trainerStatus.Foreground });
+                AddTrainerAction("Trainer shows all off", b => Trainer.ForgetSent());
+            }
+            foreach (var cheat in _cheats)
+            {
+                var row = TrainerStyledButton("", 34, 14);
+                row.Tag = cheat;
+                row.Content = TrainerRowText(cheat);
+                row.Click += (s, e) =>
+                {
+                    if (!_cheatsOn.Remove(cheat.Keys)) _cheatsOn.Add(cheat.Keys);
+                    row.Content = TrainerRowText(cheat);
+                    Trainer.Save(ViewModel.GameId, _cheatsOn, _cheatValues);
+                };
+                row.GotFocus += (s, e) => row.BringIntoView();
+                _trainerRows.Children.Add(row);
+            }
+        }
+
+        private string TrainerRowText(Cheat cheat)
+        {
+            var text = (_cheatsOn.Contains(cheat.Keys) ? "\u25CF  " : "\u25CB  ") + cheat.Name;
+            if (cheat.Default == null) return text;
+            double value;
+            if (!_cheatValues.TryGetValue(cheat.Keys, out value)) value = cheat.Default.Value;
+            return text + "  \u2039 " + value.ToString(CultureInfo.InvariantCulture) + " \u203A";
+        }
+
+        private void CloseTrainerPanel(bool focusButton)
+        {
+            if (_trainerPanel == null || _trainerPanel.Visibility != Visibility.Visible) return;
+            _trainerPanel.Visibility = Visibility.Collapsed;
+            MainActionsPanel.Visibility = Visibility.Visible;
+            if (focusButton && _trainerButton != null)
+                Dispatcher.BeginInvoke(new Action(() => _trainerButton.Focus()), DispatcherPriority.Loaded);
+        }
+
+        /// <summary>Left / right on a row with a value changes the remembered value.</summary>
+        private bool TryAdjustTrainerValue(int direction)
+        {
+            var row = Keyboard.FocusedElement as Button;
+            var cheat = row?.Tag as Cheat;
+            if (cheat == null) return false;
+            if (cheat.Default == null) return true; // nothing beside the list to move to
+            double start = cheat.Default.Value, value;
+            if (!_cheatValues.TryGetValue(cheat.Keys, out value)) value = start;
+            double step = start <= 10 ? 0.5 : start <= 100 ? 5 : Math.Round(start / 10);
+            _cheatValues[cheat.Keys] = Math.Max(0, Math.Min(99999999, value + direction * step));
+            row.Content = TrainerRowText(cheat);
+            Trainer.Save(ViewModel.GameId, _cheatsOn, _cheatValues);
+            return true;
+        }
+    }
+}
