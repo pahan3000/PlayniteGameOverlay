@@ -158,6 +158,7 @@ namespace PlayniteGameOverlay
             int next = (int)(budget - Math.Max(300, extra) - 250);
             next = Math.Max(limit - 768, Math.Min(limit + 768, next)) / 64 * 64; // small steps
             next = Math.Max(2048, next);
+            if (next < limit && Percentile(usage, 0.9) <= budget - 100) return limit; // it already fits: leave it
             return Math.Abs(next - limit) < 128 ? limit : next;
         }
 
