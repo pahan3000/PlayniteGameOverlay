@@ -376,10 +376,16 @@ Alt+Num 7|FOV|100";
             if (info == null) return;
             try
             {
+                Quiet(); // before the start, while the window to return to is still in front
                 // the shell shows the administrator prompt trainers ask for
-                Process.Start(new ProcessStartInfo { FileName = info.Exe, WorkingDirectory = IOPath.GetDirectoryName(info.Exe), UseShellExecute = true });
+                Process.Start(new ProcessStartInfo { FileName = info.Exe, WorkingDirectory = IOPath.GetDirectoryName(info.Exe), UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized });
             }
             catch (Exception ex) { try { Log("Could not start the trainer: " + ex.Message); } catch { } }
+        }
+
+        private static void Quiet()
+        {
+            TrainerQuiet.Watch(pid => GameAudioSession.TrySetMute(pid, null, true), WindowHelper.ForceFocusWindow, Log);
         }
 
         /// <summary>"Start with the game": waits for the game to be up, as trainers look for its window.</summary>
@@ -411,10 +417,10 @@ Alt+Num 7|FOV|100";
                     if (settings.ShowTrainerButton != true || !Running()) { trainer = 0; say("No running trainer found"); continue; }
                     int now;
                     lock (Gate) now = _trainerPid;
-                    if (now != trainer) { trainer = now; upFor = 0; inFront = 0; }
+                    if (now != trainer) { trainer = now; upFor = 0; inFront = 0; Quiet(); } // also one started by hand
                     say("Trainer is running (process " + now + ")");
                     // a trainer that has just opened ignores hotkeys until it has found the game
-                    if (++upFor < 6) continue;
+                    if (++upFor < 10) continue;
 
                     var list = List(game, title);
                     Load(game, on, values);
@@ -430,13 +436,21 @@ Alt+Num 7|FOV|100";
                         say("Waiting for the game to be in front. In front now: " + (ProcessPath((int)front) ?? "unknown"));
                         continue;
                     }
-                    if (++inFront < 2) continue;
+                    if (++inFront < 5) continue;
+                    if (JustLaunched((int)front)) { say("Waiting for the game to finish loading"); continue; }
 
                     Send(list, on, (int)front);
                     inFront = 0;
                 }
                 catch (Exception ex) { try { Log("Error: " + ex.Message); } catch { } }
             }
+        }
+
+        /// <summary>A game that is still loading has nothing for the trainer to patch yet, so the keys are lost.</summary>
+        private static bool JustLaunched(int pid)
+        {
+            try { using (var p = Process.GetProcessById(pid)) return (DateTime.Now - p.StartTime).TotalSeconds < 45; }
+            catch { return false; } // no access to a protected game's start time
         }
 
         private static readonly object PressGate = new object();
@@ -456,7 +470,7 @@ Alt+Num 7|FOV|100";
                     Press(KeyCodes(cheat.Keys));
                     lock (Gate) { if (!SentKeys.Remove(cheat.Keys)) SentKeys.Add(cheat.Keys); }
                     Log("Pressed " + cheat.Keys + " (" + cheat.Name + ")");
-                    Thread.Sleep(250);
+                    Thread.Sleep(1000); // the trainer can be busy switching one on and miss the next key
                 }
             }
         }
@@ -708,9 +722,10 @@ Alt+Num 7|FOV|100";
 
         private static void Press(List<byte> codes)
         {
-            foreach (var vk in codes) keybd_event(vk, (byte)MapVirtualKey(vk, 0), Extended(vk), UIntPtr.Zero);
-            Thread.Sleep(100);
-            for (int i = codes.Count - 1; i >= 0; i--) keybd_event(codes[i], (byte)MapVirtualKey(codes[i], 0), 2 | Extended(codes[i]), UIntPtr.Zero);
+            // Ctrl / Alt go down first and come up last, each step long enough for a trainer that polls the keys
+            foreach (var vk in codes) { keybd_event(vk, (byte)MapVirtualKey(vk, 0), Extended(vk), UIntPtr.Zero); Thread.Sleep(60); }
+            Thread.Sleep(120);
+            for (int i = codes.Count - 1; i >= 0; i--) { keybd_event(codes[i], (byte)MapVirtualKey(codes[i], 0), 2 | Extended(codes[i]), UIntPtr.Zero); Thread.Sleep(30); }
         }
 
         /// <summary>After the overlay closed: presses the hotkeys that make the trainer match what is saved.</summary>
@@ -737,6 +752,8 @@ Alt+Num 7|FOV|100";
                         if (front == (uint)gamePid && i >= 7) break;
                     }
                     if (front != (uint)gamePid) { Log("Overlay closed, but the game was not in front: keys not sent"); return; }
+
+                    if (JustLaunched(gamePid)) return; // Watch sends them once the game has loaded
 
                     Send(list, on, gamePid);
                 }

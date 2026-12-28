@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trainer is muted, starts minimised and hands focus back
+- Saved cheats are sent more slowly, and only after the game has had 45 seconds to load
 - Trainer: the game is also recognised by its install folder, and what happens is written to trainer.log
 - The game's trainer is closed when the game exits
 - Saved cheats are now sent when the trainer starts after the game, without opening the overlay again
