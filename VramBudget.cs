@@ -33,7 +33,18 @@ namespace PlayniteGameOverlay
         public bool VramLogEnabled { get => _vramLog; set => SetValue(ref _vramLog, value); } // vram-log
         public bool VramGuardEnabled { get => _vramGuard; set => SetValue(ref _vramGuard, value); } // vram-guard
         public int VramBudgetMb { get => _vramMb; set => SetValue(ref _vramMb, Math.Max(1024, value)); }
-        /// <summary>Game id -> MB; 0 = use the global value. Not listed = game left alone.</summary>
+        private Dictionary<string, int> _vramAuto = new Dictionary<string, int>(); // vram-auto
+        /// <summary>Game id -> limit learned by Auto.</summary>
+        public Dictionary<string, int> VramAutoMb { get => _vramAuto; set => SetValue(ref _vramAuto, value ?? new Dictionary<string, int>()); }
+        /// <summary>The limit this game starts with; 0 = no override.</summary>
+        public int VramLimitFor(Guid id)
+        {
+            int mb, learned;
+            if (!VramBudgetGames.TryGetValue(id.ToString(), out mb)) return 0;
+            if (mb > 0) return mb;
+            return mb < 0 && VramAutoMb.TryGetValue(id.ToString(), out learned) ? learned : VramBudgetMb;
+        }
+        /// <summary>Game id -> MB; 0 = use the global value, -1 = auto. Not listed = game left alone.</summary>
         public Dictionary<string, int> VramBudgetGames { get => _vramGames; set => SetValue(ref _vramGames, value ?? new Dictionary<string, int>()); }
         /// <summary>Game id -> folder of the real exe.</summary>
         public Dictionary<string, string> VramBudgetFolders { get => _vramFolders; set => SetValue(ref _vramFolders, value ?? new Dictionary<string, string>()); }
@@ -49,6 +60,7 @@ namespace PlayniteGameOverlay
             VramBudgetFolders = new Dictionary<string, string>(s.VramBudgetFolders);
             VramGuardGames = new Dictionary<string, bool>(s.VramGuardGames);
             VramLogGames = new Dictionary<string, bool>(s.VramLogGames);
+            VramAutoMb = new Dictionary<string, int>(s.VramAutoMb); // vram-auto
         }
 
         private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; }
@@ -188,7 +200,8 @@ namespace PlayniteGameOverlay
                 Remove(dir);
                 if (on) s.VramBudgetFolders[game.Id.ToString()] = dir;
                 if (!on || !s.VramBudgetEnabled) return "Off: the game is not changed.";
-                if (mb <= 0) mb = s.VramBudgetMb;
+                string auto = mb < 0 ? " (auto)" : "";
+                mb = s.VramLimitFor(game.Id);
 
                 var root = string.IsNullOrEmpty(game.InstallDirectory) ? dir : game.InstallDirectory;
                 if (new[] { root, dir }.Any(r => Directory.Exists(Path.Combine(r, "EasyAntiCheat")) || Directory.Exists(Path.Combine(r, "BattlEye"))))
@@ -204,7 +217,7 @@ namespace PlayniteGameOverlay
                     // on top, so the keys do not land inside an [app.exe] block
                     lines.InsertRange(0, new[] { ConfTag, "dxgi.maxDeviceMemory = " + mb, ConfTag, "d3d9.maxAvailableMemory = " + Math.Min(mb, 4096) });
                     File.WriteAllLines(conf, lines);
-                    return "Set " + mb + " MB in dxvk.conf (DXVK).";
+                    return "Set " + mb + " MB" + auto + " in dxvk.conf (DXVK).";
                 }
 
                 bool optiScaler = File.Exists(Path.Combine(dir, "OptiScaler.ini"));
@@ -220,7 +233,7 @@ namespace PlayniteGameOverlay
                     ?? free.FirstOrDefault(dllImports.Contains);
                 if (name == null) return "Not installed: no free DLL name that this game loads.";
                 Put(dir, name, mb);
-                return "Set " + mb + " MB as " + name + ".";
+                return "Set " + mb + " MB" + auto + " as " + name + ".";
             }
             catch (Exception ex)
             {
@@ -288,10 +301,11 @@ namespace PlayniteGameOverlay
                 // one list for the amount; the text box only shows for Custom
                 var amount = combo();
                 amount.Items.Add(new ComboBoxItem { Content = "Same as global (" + s.VramBudgetMb + " MB)", Tag = 0 });
+                amount.Items.Add(new ComboBoxItem { Content = "Auto (learns from each session)", Tag = -1 });
                 foreach (var p in GpuInfo.Presets()) amount.Items.Add(new ComboBoxItem { Content = p.Key, Tag = p.Value });
                 var custom = new ComboBoxItem { Content = "Custom (MB)" };
                 amount.Items.Add(custom);
-                amount.SelectedItem = amount.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag is int && (int)i.Tag == Math.Max(0, current)) ?? custom;
+                amount.SelectedItem = amount.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.Tag is int && (int)i.Tag == current) ?? custom;
                 var box = new TextBox { Text = (current > 0 ? current : s.VramBudgetMb).ToString(), Width = 90, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
 
                 Func<Dictionary<string, bool>, bool, ComboBox> choice = (map, global) =>

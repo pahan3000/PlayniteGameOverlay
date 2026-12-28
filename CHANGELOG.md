@@ -13,6 +13,7 @@
 - Optional Trainer button: download a FLiNG trainer for the game, start it (also with the game), import or remove it
 - Trainer panel in the overlay: switches a running FLiNG trainer and remembers switches and values per game (Cronos built in)
 - VRAM budget override (Settings > Advanced and per game), loaded as a proxy DLL under a free name (dxgi, version, winmm or winhttp)
+- VRAM limit "Auto": adjusts itself after each session; the VRAM log now also records FPS (needs RTSS)
 - VRAM guard can be switched from the right-click game menu
 - VRAM override, guard and log can be set per game
 - VRAM presets for your graphics card; the dedicated GPU is shown, not the integrated one

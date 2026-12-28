@@ -3,15 +3,17 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using Playnite.SDK.Models;
 
 namespace PlayniteGameOverlay
 {
-    // Optional VRAM guard and VRAM log (Settings > Advanced), for any GPU vendor.
+    // Optional VRAM guard and VRAM log (Settings > Advanced), for any GPU vendor, and the Auto limit.
     // Guard: asks Windows to reserve the game's VRAM from outside; nothing is injected. Log: numbers once a second.
     // Main files only carry hooks marked "// vram-log".
     public static class VramLog
@@ -43,22 +45,27 @@ namespace PlayniteGameOverlay
         [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
 
-        public static void Start(OverlaySettings s, Game game, int pid, Func<Game, int?, Process> finder)
+        public static void Start(OverlaySettings s, Game game, int pid, Func<Game, int?, Process> finder, Action save)
         {
             if (s == null || game == null) return;
             bool guard = s.VramGuardFor(game.Id), log = s.VramLogFor(game.Id) && LogFolder != null;
-            if (!guard && !log) return;
+            int choice;
+            bool auto = s.VramBudgetEnabled && s.VramBudgetGames.TryGetValue(game.Id.ToString(), out choice) && choice < 0; // vram-auto
+            if (!guard && !log && !auto) return;
             Stop(null);
             var session = new CancellationTokenSource();
             _session = session;
             _gameId = game.Id;
-            int mb;
-            string label = "off";
-            if (s.VramBudgetEnabled && s.VramBudgetGames.TryGetValue(game.Id.ToString(), out mb))
-                label = "limit" + (mb > 0 ? mb : s.VramBudgetMb);
+            int limit = s.VramBudgetEnabled ? s.VramLimitFor(game.Id) : 0;
+            string label = limit > 0 ? (auto ? "auto" : "limit") + limit : "off";
             if (guard) label += "-guard";
             var token = session.Token;
-            Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Action<int> learned = next => Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                s.VramAutoMb = new Dictionary<string, int>(s.VramAutoMb) { [game.Id.ToString()] = next };
+                save();
+            }));
+            Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, auto ? limit : 0, learned, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         public static void OpenFolder()
@@ -142,7 +149,52 @@ namespace PlayniteGameOverlay
             return best;
         }
 
-        private static void Run(Game game, int pid, Func<Game, int?, Process> finder, string label, bool guard, bool log, CancellationToken token)
+        // Next limit: what Windows gives, minus what the game uses on top of the limit, minus a small margin.
+        public static int NextLimit(int limit, List<double> budgets, List<double> usage)
+        {
+            if (limit <= 0 || usage.Count < 120) return limit; // under 2 minutes of play: not enough to judge
+            double budget = Percentile(budgets, 0.5), extra = Percentile(usage, 0.9) - limit;
+            if (extra > 2000) return limit; // the game ignores the limit
+            int next = (int)(budget - Math.Max(300, extra) - 250);
+            next = Math.Max(limit - 768, Math.Min(limit + 768, next)) / 64 * 64; // small steps
+            next = Math.Max(2048, next);
+            return Math.Abs(next - limit) < 128 ? limit : next;
+        }
+
+        private static double Percentile(List<double> values, double p)
+        {
+            var sorted = values.OrderBy(v => v).ToList();
+            return sorted[(int)((sorted.Count - 1) * p)];
+        }
+
+        // FPS and last frame time from RivaTuner (RTSS), if it is running; nothing is injected by us.
+        private static bool Fps(int pid, out double fps, out double frameMs)
+        {
+            fps = frameMs = 0;
+            try
+            {
+                using (var map = MemoryMappedFile.OpenExisting("RTSSSharedMemoryV2", MemoryMappedFileRights.Read))
+                using (var view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read))
+                {
+                    if (view.ReadUInt32(0) != 0x52545353) return false; // 'RTSS'
+                    long size = view.ReadUInt32(8), start = view.ReadUInt32(12), count = view.ReadUInt32(16);
+                    for (long i = 0; i < count; i++)
+                    {
+                        long at = start + i * size;
+                        if (view.ReadUInt32(at) != (uint)pid) continue;
+                        uint t0 = view.ReadUInt32(at + 268), t1 = view.ReadUInt32(at + 272), frames = view.ReadUInt32(at + 276);
+                        if (t1 <= t0 || frames == 0) return false;
+                        fps = 1000.0 * frames / (t1 - t0);
+                        frameMs = view.ReadUInt32(at + 280) / 1000.0;
+                        return true;
+                    }
+                }
+            }
+            catch { } // RTSS not running
+            return false;
+        }
+
+        private static void Run(Game game, int pid, Func<Game, int?, Process> finder, string label, bool guard, bool log, int autoLimit, Action<int> learned, CancellationToken token)
         {
             var adapters = new List<uint>();
             uint adapter = 0;
@@ -151,6 +203,9 @@ namespace PlayniteGameOverlay
             int rows = 0, current = 0;
             bool reserving = false, reserved = false;
             double spillSum = 0, spillMax = 0;
+            var budgets = new List<double>();
+            var usage = new List<double>();
+            var frameRates = new List<double>();
 
             // hands the reservation back before moving to another process or stopping
             Action release = () =>
@@ -217,6 +272,12 @@ namespace PlayniteGameOverlay
                             }
                         }
 
+                        if (autoLimit > 0 && local.Usage / 1048576.0 > autoLimit / 2.0) // skips splash screens and launchers
+                        {
+                            budgets.Add(local.Budget / 1048576.0);
+                            usage.Add(local.Usage / 1048576.0);
+                        }
+
                         if (log && Query(process, adapter, 1, out shared))
                         {
                             if (csv == null)
@@ -224,12 +285,19 @@ namespace PlayniteGameOverlay
                                 Directory.CreateDirectory(LogFolder);
                                 var safe = string.Join("_", (game.Name ?? "game").Split(Path.GetInvalidFileNameChars()));
                                 csv = new StreamWriter(Path.Combine(LogFolder, string.Format("{0}-{1}-{2:yyyyMMdd-HHmmss}.csv", safe, label, DateTime.Now))) { AutoFlush = true };
-                                csv.WriteLine("second,pid,budget_mb,vram_mb,spill_mb,reserved_mb");
+                                csv.WriteLine("second,pid,budget_mb,vram_mb,spill_mb,reserved_mb,fps,frame_ms");
                             }
                             double spill = shared.Usage / 1048576.0;
                             rows++; spillSum += spill; spillMax = Math.Max(spillMax, spill);
-                            csv.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0},{1},{2:F0},{3:F0},{4:F0},{5:F0}",
-                                (int)clock.Elapsed.TotalSeconds, current, local.Budget / 1048576.0, local.Usage / 1048576.0, spill, local.Reservation / 1048576.0));
+                            double fps, frameMs;
+                            string speed = ",";
+                            if (Fps(current, out fps, out frameMs))
+                            {
+                                frameRates.Add(fps);
+                                speed = string.Format(CultureInfo.InvariantCulture, "{0:F1},{1:F1}", fps, frameMs);
+                            }
+                            csv.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0},{1},{2:F0},{3:F0},{4:F0},{5:F0},{6}",
+                                (int)clock.Elapsed.TotalSeconds, current, local.Budget / 1048576.0, local.Usage / 1048576.0, spill, local.Reservation / 1048576.0, speed));
                         }
                     }
                     token.WaitHandle.WaitOne(1000);
@@ -242,7 +310,11 @@ namespace PlayniteGameOverlay
                 release();
                 foreach (var a in adapters) { uint h = a; D3DKMTCloseAdapter(ref h); }
                 if (rows > 0)
-                    try { Breadcrumb.Write(string.Format(CultureInfo.InvariantCulture, "VRAM log {0} ({1}): {2} samples, average spill {3:F0} MB, worst {4:F0} MB", game.Name, label, rows, spillSum / rows, spillMax)); } catch { }
+                    try { Breadcrumb.Write(string.Format(CultureInfo.InvariantCulture, "VRAM log {0} ({1}): {2} samples, average spill {3:F0} MB, worst {4:F0} MB", game.Name, label, rows, spillSum / rows, spillMax)
+                        + (frameRates.Count == 0 ? ", no FPS (RTSS not running)" : string.Format(CultureInfo.InvariantCulture, ", average FPS {0:F0}, slow moments {1:F0} FPS", frameRates.Average(), Percentile(frameRates, 0.05)))); } catch { }
+                int nextLimit = NextLimit(autoLimit, budgets, usage);
+                if (nextLimit != autoLimit)
+                    try { Breadcrumb.Write("VRAM auto limit for " + game.Name + ": " + autoLimit + " -> " + nextLimit + " MB"); learned(nextLimit); } catch { }
             }
         }
     }

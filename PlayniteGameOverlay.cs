@@ -3848,7 +3848,7 @@ namespace PlayniteGameOverlay
                     ScheduleGpuPreferenceForRunningGame(startedPid, args.Game.Id);
                 CpuAffinity.ApplyToRunningGame(Settings, args?.Game, startedPid, FindRunningGameProcess); // cpu-affinity
                 VramBudget.LearnFolder(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess, () => SaveSettingsSafely(Settings)); // vram-budget
-                VramLog.Start(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess); // vram-log
+                VramLog.Start(Settings, args?.Game, args?.StartedProcessId ?? 0, FindRunningGameProcess, () => SaveSettingsSafely(Settings)); // vram-log
                 var trainerGame = args?.Game; // trainer
                 int trainerStarted = args?.StartedProcessId ?? 0; // trainer
                 Trainer.GameStarted(Settings, trainerGame?.Id ?? Guid.Empty, trainerGame?.Name, // trainer
