@@ -19,6 +19,10 @@ namespace PlayniteGameOverlay
         private int _vramMb = 4096, _vramMbBackup;
         private bool _vramLog, _vramLogBackup; // vram-log
         private bool _vramGuard, _vramGuardBackup; // vram-guard
+        private bool _vramAutoAll, _vramAutoAllBackup; // vram-auto
+        /// <summary>The global amount is Auto.</summary>
+        public bool VramGlobalAuto { get => _vramAutoAll; set => SetValue(ref _vramAutoAll, value); }
+        public bool VramIsAuto(Guid id) { int mb; return VramBudgetGames.TryGetValue(id.ToString(), out mb) && (mb < 0 || (mb == 0 && VramGlobalAuto)); }
         private Dictionary<string, int> _vramGames = new Dictionary<string, int>();
         private Dictionary<string, string> _vramFolders = new Dictionary<string, string>();
 
@@ -42,7 +46,7 @@ namespace PlayniteGameOverlay
             int mb, learned;
             if (!VramBudgetGames.TryGetValue(id.ToString(), out mb)) return 0;
             if (mb > 0) return mb;
-            return mb < 0 && VramAutoMb.TryGetValue(id.ToString(), out learned) ? learned : VramBudgetMb;
+            return VramIsAuto(id) && VramAutoMb.TryGetValue(id.ToString(), out learned) ? learned : VramBudgetMb;
         }
         /// <summary>Game id -> MB; 0 = use the global value, -1 = auto. Not listed = game left alone.</summary>
         public Dictionary<string, int> VramBudgetGames { get => _vramGames; set => SetValue(ref _vramGames, value ?? new Dictionary<string, int>()); }
@@ -56,6 +60,7 @@ namespace PlayniteGameOverlay
             VramLogEnabled = s.VramLogEnabled; // vram-log
             VramGuardEnabled = s.VramGuardEnabled; // vram-guard
             VramBudgetMb = s.VramBudgetMb;
+            VramGlobalAuto = s.VramGlobalAuto; // vram-auto
             VramBudgetGames = new Dictionary<string, int>(s.VramBudgetGames);
             VramBudgetFolders = new Dictionary<string, string>(s.VramBudgetFolders);
             VramGuardGames = new Dictionary<string, bool>(s.VramGuardGames);
@@ -63,8 +68,8 @@ namespace PlayniteGameOverlay
             VramAutoMb = new Dictionary<string, int>(s.VramAutoMb); // vram-auto
         }
 
-        private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; }
-        private void VramBudget_Restore() { VramBudgetEnabled = _vramOnBackup; VramBudgetMb = _vramMbBackup; VramLogEnabled = _vramLogBackup; VramGuardEnabled = _vramGuardBackup; }
+        private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; _vramAutoAllBackup = VramGlobalAuto; }
+        private void VramBudget_Restore() { VramBudgetEnabled = _vramOnBackup; VramBudgetMb = _vramMbBackup; VramLogEnabled = _vramLogBackup; VramGuardEnabled = _vramGuardBackup; VramGlobalAuto = _vramAutoAllBackup; }
     }
 
     public static class VramBudget
@@ -200,7 +205,7 @@ namespace PlayniteGameOverlay
                 Remove(dir);
                 if (on) s.VramBudgetFolders[game.Id.ToString()] = dir;
                 if (!on || !s.VramBudgetEnabled) return "Off: the game is not changed.";
-                string auto = mb < 0 ? " (auto)" : "";
+                string auto = s.VramIsAuto(game.Id) ? " (auto)" : "";
                 mb = s.VramLimitFor(game.Id);
 
                 var root = string.IsNullOrEmpty(game.InstallDirectory) ? dir : game.InstallDirectory;
@@ -300,7 +305,7 @@ namespace PlayniteGameOverlay
 
                 // one list for the amount; the text box only shows for Custom
                 var amount = combo();
-                amount.Items.Add(new ComboBoxItem { Content = "Same as global (" + s.VramBudgetMb + " MB)", Tag = 0 });
+                amount.Items.Add(new ComboBoxItem { Content = "Same as global (" + (s.VramGlobalAuto ? "Auto" : s.VramBudgetMb + " MB") + ")", Tag = 0 });
                 amount.Items.Add(new ComboBoxItem { Content = "Auto (learns from each session)", Tag = -1 });
                 foreach (var p in GpuInfo.Presets()) amount.Items.Add(new ComboBoxItem { Content = p.Key, Tag = p.Value });
                 var custom = new ComboBoxItem { Content = "Custom (MB)" };

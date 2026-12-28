@@ -436,10 +436,10 @@ Alt+Num 7|FOV|100";
                         say("Waiting for the game to be in front. In front now: " + (ProcessPath((int)front) ?? "unknown"));
                         continue;
                     }
-                    if (++inFront < 5) continue;
+                    if (++inFront < 2) continue;
                     if (JustLaunched((int)front)) { say("Waiting for the game to finish loading"); continue; }
 
-                    Send(list, on, (int)front);
+                    Send(game, list, (int)front);
                     inFront = 0;
                 }
                 catch (Exception ex) { try { Log("Error: " + ex.Message); } catch { } }
@@ -454,23 +454,42 @@ Alt+Num 7|FOV|100";
         }
 
         private static readonly object PressGate = new object();
+        private static readonly object FileGate = new object(); // the saved switches are read while a click writes them
 
-        /// <summary>Presses the hotkeys that differ from what the trainer has, as long as the game stays in front.</summary>
-        private static void Send(List<Cheat> list, HashSet<string> on, int gamePid)
+        /// <summary>A switch was just clicked: press its hotkey now. FLiNG hotkeys are global, so the game need not be in front.</summary>
+        public static void SendNow(Guid game, string title, int gamePid)
+        {
+            var list = List(game, title);
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (!Running()) { Log("Switch saved: no running trainer yet"); return; }
+                    if (gamePid > 0 && JustLaunched(gamePid)) return; // Watch sends it once the game has loaded
+                    Send(game, list, 0);
+                }
+                catch (Exception ex) { try { Log("Error: " + ex.Message); } catch { } }
+            });
+        }
+
+        /// <summary>Presses the hotkeys that differ from what the trainer has, as long as the game stays in front (0: wherever the focus is).</summary>
+        private static void Send(Guid game, List<Cheat> list, int gamePid)
         {
             lock (PressGate)
             {
+                var on = new HashSet<string>();
+                Load(game, on, new Dictionary<string, double>()); // the newest choice, not the one from when this was queued
                 List<Cheat> todo;
                 lock (Gate) todo = list.Where(c => on.Contains(c.Keys) != SentKeys.Contains(c.Keys)).ToList();
                 foreach (var cheat in todo)
                 {
                     uint front;
                     GetWindowThreadProcessId(GetForegroundWindow(), out front);
-                    if (front != (uint)gamePid) return;
+                    if (gamePid > 0 && front != (uint)gamePid) return;
                     Press(KeyCodes(cheat.Keys));
                     lock (Gate) { if (!SentKeys.Remove(cheat.Keys)) SentKeys.Add(cheat.Keys); }
                     Log("Pressed " + cheat.Keys + " (" + cheat.Name + ")");
-                    Thread.Sleep(1000); // the trainer can be busy switching one on and miss the next key
+                    Thread.Sleep(350); // the trainer can be busy switching one on and miss the next key
                 }
             }
         }
@@ -578,7 +597,7 @@ Alt+Num 7|FOV|100";
                     var on = new HashSet<string>();
                     var values = new Dictionary<string, double>();
                     Load(game, on, values);
-                    var note = textBlock("Cheats are switched when the overlay closes. Numbers are saved for you to type into the trainer.");
+                    var note = textBlock("Cheats are switched right away. Numbers are saved for you to type into the trainer.");
                     note.FontSize = 12;
                     note.TextWrapping = TextWrapping.Wrap;
                     note.SetResourceReference(TextBlock.ForegroundProperty, "ReShadeTextMuted");
@@ -591,6 +610,7 @@ Alt+Num 7|FOV|100";
                             Load(game, on, values); // the overlay may have changed it meanwhile
                             if (box.IsChecked == true) on.Add(cheat.Keys); else on.Remove(cheat.Keys);
                             Save(game, on, values);
+                            if (games[0].IsRunning) SendNow(game, title, 0);
                         };
                         stack.Children.Add(box);
                         if (cheat.Default == null) continue;
@@ -662,6 +682,8 @@ Alt+Num 7|FOV|100";
             values.Clear();
             try
             {
+                lock (FileGate)
+                {
                 if (!File.Exists(FileFor(game, ".saved"))) return;
                 foreach (var line in File.ReadAllLines(FileFor(game, ".saved")))
                 {
@@ -670,6 +692,7 @@ Alt+Num 7|FOV|100";
                     if (parts.Length == 2 && parts[0] == "on") on.Add(parts[1]);
                     else if (parts.Length == 3 && parts[0] == "value" && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out value))
                         values[parts[1]] = value;
+                }
                 }
             }
             catch { }
@@ -680,7 +703,7 @@ Alt+Num 7|FOV|100";
             try
             {
                 Directory.CreateDirectory(Folder);
-                File.WriteAllLines(FileFor(game, ".saved"), on.Select(k => "on|" + k)
+                lock (FileGate) File.WriteAllLines(FileFor(game, ".saved"), on.Select(k => "on|" + k)
                     .Concat(values.Select(v => "value|" + v.Key + "|" + v.Value.ToString(CultureInfo.InvariantCulture))).ToArray());
             }
             catch (Exception ex) { try { Breadcrumb.Write("Trainer: could not save: " + ex.Message); } catch { } }
@@ -749,13 +772,13 @@ Alt+Num 7|FOV|100";
                     {
                         Thread.Sleep(100);
                         GetWindowThreadProcessId(GetForegroundWindow(), out front);
-                        if (front == (uint)gamePid && i >= 7) break;
+                        if (front == (uint)gamePid && i >= 2) break;
                     }
                     if (front != (uint)gamePid) { Log("Overlay closed, but the game was not in front: keys not sent"); return; }
 
                     if (JustLaunched(gamePid)) return; // Watch sends them once the game has loaded
 
-                    Send(list, on, gamePid);
+                    Send(game, list, gamePid);
                 }
                 catch (Exception ex) { try { Breadcrumb.Write("Trainer: " + ex.Message); } catch { } }
             });
@@ -840,15 +863,17 @@ Alt+Num 7|FOV|100";
             if (column == null) return;
             if (_trainerPanel == null)
             {
-                var stack = new StackPanel { Width = 260 };
+                var stack = new System.Windows.Controls.DockPanel { Width = 260 }; // the list takes what is left
                 _trainerStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 0, 4, 8) };
                 _trainerStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
                 var back = TrainerStyledButton("\u2190 Back", 40, 16);
                 back.Click += (s, e) => CloseTrainerPanel(true);
                 _trainerRows = new StackPanel();
+                System.Windows.Controls.DockPanel.SetDock(back, System.Windows.Controls.Dock.Top);
+                System.Windows.Controls.DockPanel.SetDock(_trainerStatus, System.Windows.Controls.Dock.Top);
                 stack.Children.Add(back);
                 stack.Children.Add(_trainerStatus);
-                stack.Children.Add(new ScrollViewer { MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _trainerRows });
+                stack.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _trainerRows });
                 _trainerPanel = new Border
                 {
                     Width = 300,
@@ -865,6 +890,8 @@ Alt+Num 7|FOV|100";
             }
 
             FillTrainerRows(null);
+            // exactly as tall as the buttons it replaces, so achievements and volume below do not move
+            _trainerPanel.Height = MainActionsPanel.ActualHeight > 0 ? MainActionsPanel.ActualHeight : 440;
             MainActionsPanel.Visibility = Visibility.Collapsed;
             _trainerPanel.Visibility = Visibility.Visible;
             FocusFirstTrainerRow();
@@ -945,7 +972,7 @@ Alt+Num 7|FOV|100";
             }
             if (_cheats.Count > 0)
             {
-                _trainerRows.Children.Add(new TextBlock { Text = "Cheats are switched when the overlay closes. Type values in the trainer.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 10, 4, 6), Foreground = _trainerStatus.Foreground });
+                _trainerRows.Children.Add(new TextBlock { Text = "Cheats are switched right away. Type values in the trainer.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4, 10, 4, 6), Foreground = _trainerStatus.Foreground });
                 AddTrainerAction("Trainer shows all off", b => Trainer.ForgetSent());
             }
             foreach (var cheat in _cheats)
@@ -958,6 +985,7 @@ Alt+Num 7|FOV|100";
                     if (!_cheatsOn.Remove(cheat.Keys)) _cheatsOn.Add(cheat.Keys);
                     row.Content = TrainerRowText(cheat);
                     Trainer.Save(ViewModel.GameId, _cheatsOn, _cheatValues);
+                    Trainer.SendNow(ViewModel.GameId, ViewModel.GameTitle, _gameWindowPid > 0 ? _gameWindowPid : ViewModel.ProcessId);
                 };
                 row.GotFocus += (s, e) => row.BringIntoView();
                 _trainerRows.Children.Add(row);

@@ -49,8 +49,7 @@ namespace PlayniteGameOverlay
         {
             if (s == null || game == null) return;
             bool guard = s.VramGuardFor(game.Id), log = s.VramLogFor(game.Id) && LogFolder != null;
-            int choice;
-            bool auto = s.VramBudgetEnabled && s.VramBudgetGames.TryGetValue(game.Id.ToString(), out choice) && choice < 0; // vram-auto
+            bool auto = s.VramBudgetEnabled && s.VramIsAuto(game.Id); // vram-auto
             if (!guard && !log && !auto) return;
             Stop(null);
             var session = new CancellationTokenSource();

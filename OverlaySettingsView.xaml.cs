@@ -1023,6 +1023,7 @@ namespace PlayniteGameOverlay
                 if (VramPresetBox.Items.Count == 0)
                 {
                     foreach (var p in GpuInfo.Presets()) VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = p.Key, Tag = p.Value });
+                    VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "Auto (learns per game)", Tag = "auto" });
                     VramPresetBox.Items.Add(new System.Windows.Controls.ComboBoxItem { Content = "Custom (MB)" });
                 }
                 ShowVramPreset();
@@ -1039,7 +1040,7 @@ namespace PlayniteGameOverlay
             int.TryParse(VramMbBox.Text, out mb);
             object match = VramPresetBox.Items[VramPresetBox.Items.Count - 1];
             foreach (System.Windows.Controls.ComboBoxItem item in VramPresetBox.Items)
-                if (item.Tag is int && (int)item.Tag == mb) match = item;
+                if (Settings?.VramGlobalAuto == true ? "auto".Equals(item.Tag) : item.Tag is int && (int)item.Tag == mb) match = item;
             VramPresetBox.SelectedItem = match;
             ShowVramBox();
         }
@@ -1047,7 +1048,7 @@ namespace PlayniteGameOverlay
         private void ShowVramBox()
         {
             var item = VramPresetBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
-            VramMbBox.Visibility = item?.Tag is int ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+            VramMbBox.Visibility = item?.Tag != null ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
         }
 
         private void VramMb_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => ShowVramPreset();
@@ -1056,6 +1057,7 @@ namespace PlayniteGameOverlay
         {
             ShowVramBox();
             var item = VramPresetBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
+            if (item != null && Settings != null) Settings.VramGlobalAuto = "auto".Equals(item.Tag); // vram-auto
             if (!(item?.Tag is int) || VramMbBox.Text == item.Tag.ToString()) return;
             VramMbBox.Text = item.Tag.ToString();
             VramMbBox.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
