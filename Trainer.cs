@@ -153,6 +153,42 @@ Alt+Num 7|FOV|100";
             return codes;
         }
 
+        /// <summary>trainer\\trainer.log, always written, started again with each game.</summary>
+        public static void Log(string message)
+        {
+            try
+            {
+                Directory.CreateDirectory(Folder);
+                File.AppendAllText(IOPath.Combine(Folder, "trainer.log"), DateTime.Now.ToString("HH:mm:ss ") + message + "\r\n");
+            }
+            catch { }
+        }
+
+        /// <summary>True when the process was started from inside the game's install folder.</summary>
+        public static bool RunsFrom(int pid, string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || folder.TrimEnd('\\', '/').Length < 4) return false;
+            var path = ProcessPath(pid);
+            return path != null && path.StartsWith(folder.TrimEnd('\\', '/') + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string ProcessPath(int pid)
+        {
+            var handle = OpenProcess(0x1000, false, pid); // limited information: also works on protected games
+            if (handle == IntPtr.Zero) return null;
+            try
+            {
+                var path = new System.Text.StringBuilder(2048);
+                int size = path.Capacity;
+                return QueryFullProcessImageName(handle, 0, path, ref size) ? path.ToString() : null;
+            }
+            finally { CloseHandle(handle); }
+        }
+
+        [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr handle, int flags, System.Text.StringBuilder path, ref int size);
+
         private const string Site = "https://flingtrainer.com/";
         private static int _startGeneration;
         private static readonly HashSet<Guid> Busy = new HashSet<Guid>();
@@ -343,7 +379,7 @@ Alt+Num 7|FOV|100";
                 // the shell shows the administrator prompt trainers ask for
                 Process.Start(new ProcessStartInfo { FileName = info.Exe, WorkingDirectory = IOPath.GetDirectoryName(info.Exe), UseShellExecute = true });
             }
-            catch (Exception ex) { try { Breadcrumb.Write("Trainer start: " + ex.Message); } catch { } }
+            catch (Exception ex) { try { Log("Could not start the trainer: " + ex.Message); } catch { } }
         }
 
         /// <summary>"Start with the game": waits for the game to be up, as trainers look for its window.</summary>
@@ -351,6 +387,8 @@ Alt+Num 7|FOV|100";
         {
             int generation = Interlocked.Increment(ref _startGeneration);
             if (settings?.ShowTrainerButton != true || game == Guid.Empty) return;
+            try { File.Delete(IOPath.Combine(Folder, "trainer.log")); } catch { }
+            Log("Game started: " + title);
             if (Get(game)?.Auto ?? false)
                 Task.Delay(12000).ContinueWith(_ => { if (generation == _startGeneration && !Running()) Start(game); });
             Task.Run(() => Watch(generation, settings, game, title, isGame));
@@ -363,15 +401,18 @@ Alt+Num 7|FOV|100";
             int trainer = 0, upFor = 0, inFront = 0;
             var on = new HashSet<string>();
             var values = new Dictionary<string, double>();
+            string last = null;
+            Action<string> say = text => { if (text != last) Log(last = text); };
             while (generation == _startGeneration)
             {
                 Thread.Sleep(1000);
                 try
                 {
-                    if (settings.ShowTrainerButton != true || !Running()) { trainer = 0; continue; }
+                    if (settings.ShowTrainerButton != true || !Running()) { trainer = 0; say("No running trainer found"); continue; }
                     int now;
                     lock (Gate) now = _trainerPid;
                     if (now != trainer) { trainer = now; upFor = 0; inFront = 0; }
+                    say("Trainer is running (process " + now + ")");
                     // a trainer that has just opened ignores hotkeys until it has found the game
                     if (++upFor < 6) continue;
 
@@ -379,17 +420,22 @@ Alt+Num 7|FOV|100";
                     Load(game, on, values);
                     bool pending;
                     lock (Gate) pending = list.Any(c => on.Contains(c.Keys) != SentKeys.Contains(c.Keys));
-                    if (!pending) { inFront = 0; continue; }
+                    if (!pending) { inFront = 0; if (on.Count == 0) say("No cheats are selected"); continue; }
 
                     uint front;
                     GetWindowThreadProcessId(GetForegroundWindow(), out front);
-                    if (front == 0 || !isGame((int)front)) { inFront = 0; continue; }
+                    if (front == 0 || !isGame((int)front))
+                    {
+                        inFront = 0;
+                        say("Waiting for the game to be in front. In front now: " + (ProcessPath((int)front) ?? "unknown"));
+                        continue;
+                    }
                     if (++inFront < 2) continue;
 
                     Send(list, on, (int)front);
                     inFront = 0;
                 }
-                catch (Exception ex) { try { Breadcrumb.Write("Trainer watch: " + ex.Message); } catch { } }
+                catch (Exception ex) { try { Log("Error: " + ex.Message); } catch { } }
             }
         }
 
@@ -409,7 +455,7 @@ Alt+Num 7|FOV|100";
                     if (front != (uint)gamePid) return;
                     Press(KeyCodes(cheat.Keys));
                     lock (Gate) { if (!SentKeys.Remove(cheat.Keys)) SentKeys.Add(cheat.Keys); }
-                    Breadcrumb.Write("Trainer: pressed " + cheat.Keys);
+                    Log("Pressed " + cheat.Keys + " (" + cheat.Name + ")");
                     Thread.Sleep(250);
                 }
             }
@@ -690,7 +736,7 @@ Alt+Num 7|FOV|100";
                         GetWindowThreadProcessId(GetForegroundWindow(), out front);
                         if (front == (uint)gamePid && i >= 7) break;
                     }
-                    if (front != (uint)gamePid) { Breadcrumb.Write("Trainer: game not in front, keys not sent"); return; }
+                    if (front != (uint)gamePid) { Log("Overlay closed, but the game was not in front: keys not sent"); return; }
 
                     Send(list, on, gamePid);
                 }

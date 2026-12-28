@@ -3852,7 +3852,7 @@ namespace PlayniteGameOverlay
                 var trainerGame = args?.Game; // trainer
                 int trainerStarted = args?.StartedProcessId ?? 0; // trainer
                 Trainer.GameStarted(Settings, trainerGame?.Id ?? Guid.Empty, trainerGame?.Name, // trainer
-                    pid => pid == GameOverlayData?.ProcessId || pid == FindRunningGameProcess(trainerGame, trainerStarted > 0 ? (int?)trainerStarted : null)?.Id); // trainer
+                    pid => pid == GameOverlayData?.ProcessId || pid == FindRunningGameProcess(trainerGame, trainerStarted > 0 ? (int?)trainerStarted : null)?.Id || Trainer.RunsFrom(pid, trainerGame?.InstallDirectory)); // trainer
                 if (Settings?.EnableWindowsGameModeRegistration == true)
                     OverlayGameMode.OnStarted(args?.Game, startedPid);
                 // Never track Playnite itself as the "game" process

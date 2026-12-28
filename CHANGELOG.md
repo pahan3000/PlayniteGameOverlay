@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Trainer: the game is also recognised by its install folder, and what happens is written to trainer.log
 - The game's trainer is closed when the game exits
 - Saved cheats are now sent when the trainer starts after the game, without opening the overlay again
 - Cheat switches for every game: the list is read from the trainer's FLiNG page on Download / Update
