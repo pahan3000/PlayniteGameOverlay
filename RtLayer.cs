@@ -185,16 +185,53 @@ namespace PlayniteGameOverlay
             return true;
         }
 
-        private static IEnumerable<string> Find(Game game, string pattern)
+        private static string Folder(Game game)
         {
             try
             {
                 var dir = api.ExpandGameVariables(game, game.InstallDirectory ?? "");
-                if (!Directory.Exists(dir)) return new string[0];
-                return Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.AllDirectories)
-                    .Where(p => Regex.IsMatch(Path.GetFileName(p), pattern, RegexOptions.IgnoreCase)).Take(1).ToList();
+                if (Directory.Exists(dir)) return dir;
+                // No install folder saved: use the folder of the play action's program.
+                var action = game.GameActions?.FirstOrDefault(a => a.IsPlayAction && a.Type == GameActionType.File);
+                if (action == null) return null;
+                dir = api.ExpandGameVariables(game, action.WorkingDir ?? "");
+                if (Directory.Exists(dir)) return dir;
+                var path = api.ExpandGameVariables(game, action.Path ?? "");
+                return File.Exists(path) ? Path.GetDirectoryName(path) : null;
             }
-            catch { return new string[0]; }
+            catch { return null; }
+        }
+
+        // Everything under a folder. A folder Windows will not let us read is skipped, not fatal.
+        private static IEnumerable<string> Walk(string dir, int depth)
+        {
+            string[] entries;
+            try { entries = Directory.GetFileSystemEntries(dir); }
+            catch { yield break; }
+            foreach (var entry in entries)
+            {
+                yield return entry;
+                if (depth > 0 && Directory.Exists(entry))
+                    foreach (var inner in Walk(entry, depth - 1)) yield return inner;
+            }
+        }
+
+        private static IEnumerable<string> Find(Game game, string pattern)
+        {
+            var dir = Folder(game);
+            if (dir == null) return new string[0];
+            return Walk(dir, 8).Where(p => Regex.IsMatch(Path.GetFileName(p), pattern, RegexOptions.IgnoreCase)).Take(1).ToList();
+        }
+
+        // Last resort: the biggest program in the folder that is not a helper.
+        private static string BiggestExe(Game game)
+        {
+            var dir = Folder(game);
+            if (dir == null) return null;
+            return Walk(dir, 8)
+                .Where(p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p)
+                    && !Regex.IsMatch(Path.GetFileName(p), "unins|setup|redist|crash|report|prereq|anticheat|battleye|launcher|helper|dxwebsetup|start_protected", RegexOptions.IgnoreCase))
+                .OrderByDescending(p => new FileInfo(p).Length).FirstOrDefault();
         }
 
         private static void Note(string text) => api.Notifications.Add(new NotificationMessage("rtlayer", "GTX 16 ray tracing: " + text, NotificationType.Info));
@@ -209,8 +246,8 @@ namespace PlayniteGameOverlay
                 var layer = LayerDir();
                 if (layer == null) { Note("not downloaded yet, open the download page."); return; }
                 // Unreal games: the real program is the Shipping .exe, not the small one at the top.
-                var real = Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe;
-                if (real == null) { Note("could not find the game's .exe."); return; }
+                var real = Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
+                if (real == null) { Note("no .exe found for " + game.Name + ". Install folder: " + (Folder(game) ?? "not set in Playnite (Edit game > Installation)")); return; }
                 var dir = Path.GetDirectoryName(real);
                 state.GameDir = dir;
                 Save(); // before touching the folder, so it can always be undone
