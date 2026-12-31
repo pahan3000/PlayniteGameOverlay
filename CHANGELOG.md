@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing: ReShade now works with it (loaded as a Vulkan layer)
+- GTX 16 ray tracing: per-game settings for ReShade, logs and crash tracking
+- GTX 16 ray tracing: build from and use your own source folder
 - Trainer is muted, starts minimised and hands focus back
 - Saved cheats are sent more slowly, and only after the game has had 45 seconds to load
 - Trainer: the game is also recognised by its install folder, and what happens is written to trainer.log
