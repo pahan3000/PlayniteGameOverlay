@@ -2,6 +2,7 @@
 // It never changes how a game is started and never touches anti-cheat.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -36,6 +37,9 @@ namespace PlayniteGameOverlay
             public List<Guid> Games { get; set; } = new List<Guid>();
             public bool Nightly { get; set; }
             public bool HideEacWarning { get; set; }
+            public bool Logs { get; set; }
+            public bool Local { get; set; }  // use the own build
+            public bool CrashTracking { get; set; }
             public string GameDir { get; set; }   // where our DLLs are now
             public string RegValue { get; set; }  // registry entry to remove again
         }
@@ -49,7 +53,8 @@ namespace PlayniteGameOverlay
         private static string StateFile => Path.Combine(root, "state.json");
         private static void Save() => File.WriteAllText(StateFile, Serialization.ToJson(state));
         private static string Dir(bool nightly) => Path.Combine(root, nightly ? "nightly" : "stable");
-        private static string ChannelDir => Dir(state.Nightly);
+        private static string LocalDir => Path.Combine(root, "local");
+        private static string ChannelDir => state.Local ? LocalDir : Dir(state.Nightly);
 
         public static void Init(IPlayniteAPI playnite, string userData)
         {
@@ -71,7 +76,12 @@ namespace PlayniteGameOverlay
             return json == null ? null : Path.GetDirectoryName(json);
         }
 
-        private static string Installed() => Installed(state.Nightly);
+        private static string Installed() => Version(ChannelDir);
+        private static string Version(string dir)
+        {
+            var file = Path.Combine(dir, "version.txt");
+            return File.Exists(file) ? File.ReadAllText(file) : null;
+        }
 
         private static string Installed(bool nightly)
         {
@@ -107,11 +117,63 @@ namespace PlayniteGameOverlay
                 var fresh = dir + ".new";
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
                 ZipFile.ExtractToDirectory(zip, fresh);
+                KeepWhatGamesNeed(fresh);
                 File.WriteAllText(Path.Combine(fresh, "version.txt"), asset.name);
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
                 Directory.Move(fresh, dir);
                 File.Delete(zip);
             }
+        }
+
+        // Own build: a zip from a release or from GitHub Actions.
+        private static void InstallOwn(string zip)
+        {
+            var fresh = LocalDir + ".new";
+            if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+            ZipFile.ExtractToDirectory(zip, fresh);
+            var json = Directory.GetFiles(fresh, "gtx16_layer.json", SearchOption.AllDirectories).FirstOrDefault();
+            if (json == null || !Dlls.All(n => File.Exists(Path.Combine(Path.GetDirectoryName(json), "dx12", n))))
+            {
+                Directory.Delete(fresh, true);
+                throw new InvalidOperationException("That is not a complete GTX 16 layer (gtx16_layer.json and the dx12 folder).");
+            }
+            KeepWhatGamesNeed(fresh);
+            File.WriteAllText(Path.Combine(fresh, "version.txt"), Path.GetFileName(zip) + ", " + DateTime.Now.ToString("g"));
+            if (Directory.Exists(LocalDir)) Directory.Delete(LocalDir, true);
+            Directory.Move(fresh, LocalDir);
+        }
+
+        private const string SourceZip = "https://codeload.github.com/pahan3000/gtx16-rt-layer/zip/HEAD";
+
+        // Downloads the newest source, builds it with its own build.bat and installs the result.
+        private static async Task BuildFromSource()
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var work = Path.Combine(Path.GetTempPath(), "gtx16src"); // short: the compiler dislikes long paths
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+            Directory.CreateDirectory(work);
+            var zip = Path.Combine(work, "source.zip");
+            using (var http = new HttpClient())
+                File.WriteAllBytes(zip, await http.GetByteArrayAsync(SourceZip));
+            ZipFile.ExtractToDirectory(zip, work);
+            var source = Directory.GetDirectories(work).First();
+            // Its window shows the progress and stays open if the build fails.
+            using (var build = Process.Start(new ProcessStartInfo("cmd.exe", "/c build.bat") { WorkingDirectory = source, UseShellExecute = true }))
+            {
+                build.WaitForExit();
+                if (build.ExitCode != 0) throw new InvalidOperationException("The build failed. Its window said why.");
+            }
+            var built = Path.Combine(work, "built.zip");
+            ZipFile.CreateFromDirectory(Path.Combine(source, "out"), built);
+            InstallOwn(built);
+            File.WriteAllText(Path.Combine(LocalDir, "version.txt"), "built from source, " + DateTime.Now.ToString("g"));
+        }
+
+        // The package also has test programs and scripts, which the toggle never uses.
+        private static void KeepWhatGamesNeed(string dir)
+        {
+            foreach (var file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                if (Regex.IsMatch(file, @"\.(exe|bat|ps1)$", RegexOptions.IgnoreCase)) File.Delete(file);
         }
 
         // Rows like the rest of Global settings; also used by the download window.
@@ -138,8 +200,14 @@ namespace PlayniteGameOverlay
             var version = new ComboBox { Width = 140, VerticalAlignment = VerticalAlignment.Center };
             version.Items.Add("Stable");
             version.Items.Add("Nightly");
-            version.SelectedIndex = state.Nightly ? 1 : 0;
-            version.SelectionChanged += (s, e) => { state.Nightly = version.SelectedIndex == 1; Save(); };
+            version.Items.Add("My own");
+            version.SelectedIndex = state.Local ? 2 : state.Nightly ? 1 : 0;
+            version.SelectionChanged += (s, e) =>
+            {
+                state.Local = version.SelectedIndex == 2;
+                if (!state.Local) state.Nightly = version.SelectedIndex == 1;
+                Save();
+            };
             row("Version to use", "For GTX 16xx cards. Experimental.", version, null);
 
             foreach (var channel in new[] { false, true })
@@ -184,6 +252,61 @@ namespace PlayniteGameOverlay
                 row(nightly ? "Nightly build" : "Stable build", null, buttons, under);
             }
 
+            var own = new TextBlock { Opacity = 0.65, TextWrapping = TextWrapping.Wrap };
+            var pick = new Button { Content = "From archive…", MinWidth = 110, VerticalAlignment = VerticalAlignment.Center };
+            Action showOwn = () => own.Text = Version(LocalDir) ?? "Install from a .zip file.";
+            refresh.Add(showOwn);
+            pick.Click += async (s, e) =>
+            {
+                var from = api.Dialogs.SelectFile("Zip archive|*.zip");
+                if (string.IsNullOrEmpty(from)) return;
+                pick.IsEnabled = false;
+                own.Text = "Unpacking…";
+                string error = null;
+                try { await Task.Run(() => InstallOwn(from)); version.SelectedIndex = 2; }
+                catch (Exception ex) { error = ex.Message; }
+                pick.IsEnabled = true;
+                showOwn();
+                if (error != null) own.Text = "Failed: " + error;
+            };
+            var make = new Button { Content = "Build from source", MinWidth = 130, Margin = new Thickness(6, 0, 0, 0) };
+            make.Click += async (s, e) =>
+            {
+                pick.IsEnabled = make.IsEnabled = false;
+                own.Text = "Building… this can take a few minutes.";
+                string error = null;
+                try { await Task.Run(BuildFromSource); version.SelectedIndex = 2; }
+                catch (Exception ex) { error = ex.Message; }
+                pick.IsEnabled = make.IsEnabled = true;
+                showOwn();
+                if (error != null) own.Text = "Failed: " + error;
+            };
+            var ownButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            ownButtons.Children.Add(pick);
+            ownButtons.Children.Add(make);
+            row("My own build", null, ownButtons, own);
+
+            Func<bool, Action<bool>, CheckBox> option = (on, set) =>
+            {
+                var box = new CheckBox { IsChecked = on, VerticalAlignment = VerticalAlignment.Center };
+                box.Checked += (s, e) => { set(true); Save(); };
+                box.Unchecked += (s, e) => { set(false); Save(); };
+                return box;
+            };
+            row("Save logs", "Keeps the log of the last run, for reporting problems.", option(state.Logs, v => state.Logs = v), null);
+            row("Crash tracking", "Costs some speed. Use only when asked for it. Also saves logs.",
+                option(state.CrashTracking, v => state.CrashTracking = v), null);
+            row("Warn for Easy Anti-Cheat games", "Asks before the toggle is turned on for one.",
+                option(!state.HideEacWarning, v => state.HideEacWarning = !v), null);
+            var open = new Button { Content = "Open", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center };
+            open.Click += (s, e) =>
+            {
+                var logs = Path.Combine(root, "logs");
+                Directory.CreateDirectory(logs);
+                Process.Start("explorer.exe", "\"" + logs + "\"");
+            };
+            row("Log folder", null, open, null);
+
             panel.Loaded += (s, e) =>
             {
                 refresh.ForEach(r => r());
@@ -223,7 +346,7 @@ namespace PlayniteGameOverlay
                 state.Games = state.Games.Union(games.Select(g => g.Id)).ToList();
                 Save();
                 Changed?.Invoke(games);
-                if (Installed() == null) Download();
+                if (Installed() == null && !state.Local) Download();
             };
             toggle.Unchecked += (s, e) => { state.Games.RemoveAll(id => games.Any(g => g.Id == id)); Save(); Changed?.Invoke(games); };
             var page = new Button { Content = "Download page…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
@@ -328,6 +451,7 @@ namespace PlayniteGameOverlay
                 var dir = Path.GetDirectoryName(real);
                 state.GameDir = dir;
                 Save(); // before touching the folder, so it can always be undone
+                MakeRoom(dir); // ReShade or OptiScaler may be using our file names
                 foreach (var name in Dlls)
                 {
                     var file = Path.Combine(dir, name);
@@ -340,7 +464,26 @@ namespace PlayniteGameOverlay
                 Env("GTX16_TRIANGLE", "1");
                 Env("GTX16_NO_OWN_SCENE", "1");
                 Env("GTX16_DRIVER_RT", "1");
-                Env("GTX16_LOG", Path.Combine(root, "gtx16_game_layer.log"));
+                var logs = Path.Combine(root, "logs");
+                if (state.Logs || state.CrashTracking)
+                {
+                    // Only the newest run is kept.
+                    if (Directory.Exists(logs)) Directory.Delete(logs, true);
+                    Directory.CreateDirectory(logs);
+                    Env("GTX16_LOG", Path.Combine(logs, "gtx16_game_layer.log"));
+                    Env("GTX16_TIMES", "1");
+                    Env("VKD3D_DEBUG", "info");
+                    Env("VKD3D_LOG_FILE", Path.Combine(logs, "vkd3d.log"));
+                    Env("DXVK_LOG_PATH", logs);
+                }
+                else
+                {
+                    Env("VKD3D_DEBUG", "none");
+                    Env("DXVK_LOG_LEVEL", "none");
+                    Env("DXVK_LOG_PATH", "none");
+                }
+                Env("GTX16_CRUMBS", state.CrashTracking ? "1" : "0");
+                if (state.CrashTracking) Env("VKD3D_CONFIG", "fault");
                 Env("DXVK_CONFIG", "dxgi.hideNvidiaGpu = False");
                 if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 {
@@ -356,6 +499,64 @@ namespace PlayniteGameOverlay
                 Note("could not be set up: " + ex.Message);
                 try { Restore(); } catch { }
             }
+        }
+
+        private static string WhatIs(string file)
+        {
+            if (!File.Exists(file)) return "";
+            var info = FileVersionInfo.GetVersionInfo(file);
+            var text = info.ProductName + " " + info.FileDescription + " " + info.OriginalFilename;
+            return text.IndexOf("OptiScaler", StringComparison.OrdinalIgnoreCase) >= 0 ? "OptiScaler"
+                : text.IndexOf("ReShade", StringComparison.OrdinalIgnoreCase) >= 0 ? "ReShade" : "";
+        }
+
+        // Adds a file for this run only. Restore() removes it.
+        private static void AddFile(string from, string file)
+        {
+            File.WriteAllText(file + ".gtx16_added", "added by Playnite Overlay");
+            File.Copy(from, file);
+        }
+
+        // OptiScaler also works as winmm.dll or version.dll, and it can load ReShade as ReShade64.dll.
+        // Only copies are made here; Restore() puts everything back after the game.
+        private static void MakeRoom(string dir)
+        {
+            var proxies = new[] { "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll" };
+            bool opti = proxies.Any(n => WhatIs(Path.Combine(dir, n)) == "OptiScaler");
+            string reshade = null;
+            foreach (var name in new[] { "dxgi.dll", "d3d12.dll" })
+            {
+                var file = Path.Combine(dir, name);
+                var kind = WhatIs(file);
+                if (kind == "ReShade") reshade = file;
+                if (kind != "OptiScaler" || opti) continue;
+                var free = proxies.Take(2).Select(n => Path.Combine(dir, n)).FirstOrDefault(f => !File.Exists(f));
+                if (free == null) { Note("OptiScaler is off for this run: winmm.dll and version.dll are taken."); continue; }
+                AddFile(file, free);
+                opti = true;
+            }
+            var hosted = Path.Combine(dir, "ReShade64.dll");
+            if (reshade == null) return;
+            if (!opti) { Note("ReShade is off for this run. It works here only together with OptiScaler."); return; }
+            if (!File.Exists(hosted)) AddFile(reshade, hosted);
+            var ini = Path.Combine(dir, "OptiScaler.ini");
+            if (File.Exists(ini)) File.Copy(ini, ini + ".gtx16_backup", true);
+            else File.WriteAllText(ini + ".gtx16_added", "added by Playnite Overlay");
+            OptiLoadsReShade(ini);
+        }
+
+        private static void OptiLoadsReShade(string ini)
+        {
+            var lines = File.Exists(ini) ? File.ReadAllLines(ini).ToList() : new List<string>();
+            int at = lines.FindIndex(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase));
+            if (at >= 0) lines[at] = "LoadReshade=true";
+            else
+            {
+                int section = lines.FindIndex(l => l.Trim().Equals("[Plugins]", StringComparison.OrdinalIgnoreCase));
+                if (section < 0) { lines.Add("[Plugins]"); section = lines.Count - 1; }
+                lines.Insert(section + 1, "LoadReshade=true");
+            }
+            File.WriteAllLines(ini, lines);
         }
 
         public static void GameStopped(Game game)
@@ -392,7 +593,7 @@ namespace PlayniteGameOverlay
                     catch { }
                 }
                 if (state.GameDir == null) return;
-                foreach (var name in Dlls)
+                foreach (var name in Dlls.Concat(new[] { "winmm.dll", "version.dll", "ReShade64.dll", "OptiScaler.ini" }))
                 {
                     var file = Path.Combine(state.GameDir, name);
                     if (File.Exists(file + ".gtx16_added")) { File.Delete(file); File.Delete(file + ".gtx16_added"); }
