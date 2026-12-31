@@ -890,11 +890,35 @@ Alt+Num 7|FOV|100";
             }
 
             FillTrainerRows(null);
-            // exactly as tall as the buttons it replaces, so achievements and volume below do not move
-            _trainerPanel.Height = MainActionsPanel.ActualHeight > 0 ? MainActionsPanel.ActualHeight : 440;
+            // Longer than the buttons it replaces: what is under it is hidden while it is open.
+            _trainerPanel.Height = 660; // of the 900 high canvas, above the hint bar
+            HideUnderTrainer();
             MainActionsPanel.Visibility = Visibility.Collapsed;
             _trainerPanel.Visibility = Visibility.Visible;
             FocusFirstTrainerRow();
+        }
+
+        private readonly System.Collections.Generic.Dictionary<UIElement, Visibility> _underTrainer =
+            new System.Collections.Generic.Dictionary<UIElement, Visibility>();
+
+        // SetCurrentValue, so the settings bindings on these panels survive.
+        private void HideUnderTrainer()
+        {
+            foreach (var panel in new UIElement[] { AchievementPanel, AudioPanel })
+            {
+                if (!_underTrainer.ContainsKey(panel)) _underTrainer[panel] = panel.Visibility;
+                panel.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+            }
+        }
+
+        private void ShowUnderTrainer()
+        {
+            foreach (var pair in _underTrainer)
+            {
+                pair.Key.SetCurrentValue(UIElement.VisibilityProperty, pair.Value);
+                System.Windows.Data.BindingOperations.GetBindingExpression(pair.Key, UIElement.VisibilityProperty)?.UpdateTarget();
+            }
+            _underTrainer.Clear();
         }
 
         private void FocusFirstTrainerRow()
@@ -1006,6 +1030,7 @@ Alt+Num 7|FOV|100";
             if (_trainerPanel == null || _trainerPanel.Visibility != Visibility.Visible) return;
             _trainerPanel.Visibility = Visibility.Collapsed;
             MainActionsPanel.Visibility = Visibility.Visible;
+            ShowUnderTrainer();
             if (focusButton && _trainerButton != null)
                 Dispatcher.BeginInvoke(new Action(() => _trainerButton.Focus()), DispatcherPriority.Loaded);
         }
