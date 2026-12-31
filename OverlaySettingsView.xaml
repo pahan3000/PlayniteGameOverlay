@@ -1207,6 +1207,16 @@
         </Expander>
         </StackPanel>
       </Expander>
+      <!-- GTX 16 ray tracing downloads -->
+      <Expander IsExpanded="False" Margin="0,0,0,6">
+        <Expander.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Win11OutlineIcon}" Data="M12,3 L12,15 M7,10 L12,15 L17,10 M4,20 L20,20"/>
+            <TextBlock Text="GTX 16 ray tracing" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Expander.Header>
+        <ContentControl x:Name="RtDownloadsHost" Focusable="False"/>
+      </Expander>
       <!-- Buttons -->
       <Expander IsExpanded="False" Margin="0,0,0,6">
         <Expander.Header>

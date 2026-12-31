@@ -44,7 +44,8 @@ namespace PlayniteGameOverlay
 
         private static string StateFile => Path.Combine(root, "state.json");
         private static void Save() => File.WriteAllText(StateFile, Serialization.ToJson(state));
-        private static string ChannelDir => Path.Combine(root, state.Nightly ? "nightly" : "stable");
+        private static string Dir(bool nightly) => Path.Combine(root, nightly ? "nightly" : "stable");
+        private static string ChannelDir => Dir(state.Nightly);
 
         public static void Init(IPlayniteAPI playnite, string userData)
         {
@@ -66,10 +67,12 @@ namespace PlayniteGameOverlay
             return json == null ? null : Path.GetDirectoryName(json);
         }
 
-        private static string Installed()
+        private static string Installed() => Installed(state.Nightly);
+
+        private static string Installed(bool nightly)
         {
-            var file = Path.Combine(ChannelDir, "version.txt");
-            return LayerDir() != null && File.Exists(file) ? File.ReadAllText(file) : null;
+            var file = Path.Combine(Dir(nightly), "version.txt");
+            return File.Exists(file) ? File.ReadAllText(file) : null;
         }
 
         // Downloads the newest build of the chosen channel, with a progress bar and no questions.
@@ -78,32 +81,92 @@ namespace PlayniteGameOverlay
             Exception error = null;
             api.Dialogs.ActivateGlobalProgress(progress =>
             {
-                try { Task.Run(DownloadAsync).GetAwaiter().GetResult(); }
+                try { Task.Run(() => DownloadAsync(state.Nightly)).GetAwaiter().GetResult(); }
                 catch (Exception ex) { error = ex; }
             }, new GlobalProgressOptions("Downloading the GTX 16 ray tracing layer…", false) { IsIndeterminate = true });
             if (error != null) api.Dialogs.ShowErrorMessage("Download failed: " + error.Message, "GTX 16 ray tracing");
         }
 
-        private static async Task DownloadAsync()
+        private static async Task DownloadAsync(bool nightly)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var http = new HttpClient())
             {
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteOverlay3000");
                 var all = Serialization.FromJson<List<Release>>(await http.GetStringAsync(Releases));
-                var release = all.FirstOrDefault(r => (r.tag_name == "nightly") == state.Nightly);
+                var release = all.FirstOrDefault(r => (r.tag_name == "nightly") == nightly);
                 var asset = release?.assets?.FirstOrDefault(a => a.name.EndsWith(".zip"));
-                if (asset == null) throw new InvalidOperationException("No " + (state.Nightly ? "nightly" : "stable") + " release is published yet.");
-                var zip = Path.Combine(root, "download.zip");
+                if (asset == null) throw new InvalidOperationException("No " + (nightly ? "nightly" : "stable") + " release is published yet.");
+                var zip = Path.Combine(root, (nightly ? "nightly" : "stable") + ".zip");
                 File.WriteAllBytes(zip, await http.GetByteArrayAsync(asset.browser_download_url));
-                var fresh = ChannelDir + ".new";
+                var dir = Dir(nightly);
+                var fresh = dir + ".new";
                 if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
                 ZipFile.ExtractToDirectory(zip, fresh);
                 File.WriteAllText(Path.Combine(fresh, "version.txt"), asset.name);
-                if (Directory.Exists(ChannelDir)) Directory.Delete(ChannelDir, true);
-                Directory.Move(fresh, ChannelDir);
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                Directory.Move(fresh, dir);
                 File.Delete(zip);
             }
+        }
+
+        // One card per channel, used by Global settings and by the download window.
+        public static FrameworkElement CreateDownloads()
+        {
+            var panel = new StackPanel();
+            if (root == null) return panel;
+            panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 10),
+                Text = "For GTX 16xx cards. Lets some games that need ray tracing run. Experimental: tested only with Gears of War: E-Day on a GTX 1660 Ti." });
+            var refresh = new List<Action>();
+            foreach (var channel in new[] { false, true })
+            {
+                bool nightly = channel;
+                var card = new StackPanel();
+                var use = new RadioButton { GroupName = "RtChannel" + panel.GetHashCode(), FontWeight = FontWeights.SemiBold,
+                    Content = nightly ? "Nightly (newest, untested)" : "Stable", IsChecked = state.Nightly == nightly };
+                var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.7, Margin = new Thickness(0, 4, 0, 6) };
+                var bar = new ProgressBar { IsIndeterminate = true, Height = 4, Margin = new Thickness(0, 0, 0, 6), Visibility = Visibility.Collapsed };
+                var get = new Button { MinWidth = 96, Margin = new Thickness(0, 0, 6, 0) };
+                var remove = new Button { Content = "Remove", MinWidth = 96 };
+                Action show = () =>
+                {
+                    var version = Installed(nightly);
+                    status.Text = version == null ? "Not installed" : "Installed: " + version;
+                    get.Content = version == null ? "Install" : "Update";
+                    remove.IsEnabled = version != null;
+                };
+                refresh.Add(show);
+                use.Checked += (s, e) => { state.Nightly = nightly; Save(); };
+                get.Click += async (s, e) =>
+                {
+                    get.IsEnabled = remove.IsEnabled = false;
+                    bar.Visibility = Visibility.Visible;
+                    status.Text = "Downloading…";
+                    string error = null;
+                    try { await Task.Run(() => DownloadAsync(nightly)); }
+                    catch (Exception ex) { error = ex.Message; }
+                    bar.Visibility = Visibility.Collapsed;
+                    get.IsEnabled = true;
+                    show();
+                    if (error != null) status.Text = "Download failed: " + error;
+                };
+                remove.Click += (s, e) =>
+                {
+                    try { Directory.Delete(Dir(nightly), true); show(); }
+                    catch (Exception ex) { status.Text = "Could not remove: " + ex.Message; }
+                };
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+                buttons.Children.Add(get);
+                buttons.Children.Add(remove);
+                card.Children.Add(use);
+                card.Children.Add(status);
+                card.Children.Add(bar);
+                card.Children.Add(buttons);
+                panel.Children.Add(new Border { Child = card, BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 8) });
+            }
+            panel.Loaded += (s, e) => refresh.ForEach(r => r());
+            return panel;
         }
 
         public static void ShowDownloadPage()
@@ -114,23 +177,9 @@ namespace PlayniteGameOverlay
             window.SizeToContent = SizeToContent.Height;
             window.Owner = api.Dialogs.GetCurrentAppWindow();
             window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            var panel = new StackPanel { Margin = new Thickness(20) };
-            Func<string, TextBlock> text = t => new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
-            panel.Children.Add(text("For GTX 16xx cards. Lets some games that need ray tracing run. Experimental: tested only with Gears of War: E-Day on a GTX 1660 Ti."));
-            var channel = new ComboBox { Margin = new Thickness(0, 0, 0, 10) };
-            channel.Items.Add("Stable");
-            channel.Items.Add("Nightly (newest, untested)");
-            channel.SelectedIndex = state.Nightly ? 1 : 0;
-            var status = text("");
-            var button = new Button { Content = "Download / update", Padding = new Thickness(12, 6, 12, 6) };
-            Action show = () => status.Text = "Installed: " + (Installed() ?? "nothing yet");
-            channel.SelectionChanged += (s, e) => { state.Nightly = channel.SelectedIndex == 1; Save(); show(); };
-            button.Click += (s, e) => { Download(); show(); };
-            show();
-            panel.Children.Add(channel);
-            panel.Children.Add(status);
-            panel.Children.Add(button);
-            window.Content = panel;
+            var content = CreateDownloads();
+            content.Margin = new Thickness(20);
+            window.Content = content;
             window.ShowDialog();
         }
 
