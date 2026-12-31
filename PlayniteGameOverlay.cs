@@ -377,6 +377,7 @@ namespace PlayniteGameOverlay
             VramLog.LogFolder = System.IO.Path.Combine(GetPluginUserDataPath(), "vramlogs"); // vram-log
             Trainer.Folder = System.IO.Path.Combine(GetPluginUserDataPath(), "trainer"); // trainer
             GpuDefault.Init(playniteAPI, GetPluginUserDataPath(), () => ReadGpuGames(), Settings); // gpu-default
+            RtLayer.Init(playniteAPI, GetPluginUserDataPath()); // rt-layer
             GpuDefault.StartAuto(); // gpu-default: applies to new games automatically, no launch or button needed
 
             DesktopControllerNav.Initialize(playniteAPI);
@@ -3250,6 +3251,7 @@ namespace PlayniteGameOverlay
             PowerPlans.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // power-plan
             CpuAffinity.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // cpu-affinity
             VramBudget.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // vram-budget
+            RtLayer.AddPerGameSection(panel, games, makeSection, makeRow, textBlock, window); // rt-layer
             PadGate.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock, () => SaveSettingsSafely(Settings)); // pad-gate
             Trainer.AddPerGameSection(panel, games, Settings, window, makeSection, makeRow, textBlock); // trainer
 
@@ -3538,6 +3540,12 @@ namespace PlayniteGameOverlay
             yield return new MainMenuItem
             {
                 MenuSection = "@Playnite Overlay 3000",
+                Description = "GTX 16 ray tracing (download)…",
+                Action = a => RtLayer.ShowDownloadPage()
+            };
+            yield return new MainMenuItem
+            {
+                MenuSection = "@Playnite Overlay 3000",
                 Description = "Import Steam games (no login)",
                 Action = a => SteamLibraryImport.Run(PlayniteApi, GetPluginUserDataPath(), Settings?.ShowMetadataDownloadProgress == true)
             };
@@ -3786,6 +3794,7 @@ namespace PlayniteGameOverlay
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
             VramBudget.Sync(Settings, args?.Game); // vram-budget
+            if (args?.Game != null) RtLayer.GameStarting(args.Game, ResolveGameExecutable(args.Game, args.SourceAction)); // rt-layer
             RecompOverlayAchievements.GameStarting(args?.Game, playniteAPI); // recomp-host
             // Cover the interval before Playnite sets IsLaunching/IsRunning.
             _linkLaunchGuards[args?.Game?.Id ?? Guid.Empty] = DateTime.UtcNow.AddSeconds(30).Ticks;
@@ -4058,6 +4067,7 @@ namespace PlayniteGameOverlay
         public override void OnGameStopped(OnGameStoppedEventArgs args)
         {
             VramLog.Stop(args?.Game?.Id); // vram-log
+            RtLayer.GameStopped(args?.Game); // rt-layer
             RecompOverlayAchievements.GameStopped(args?.Game); // recomp-host
             // RecompNite games: pick up what was unlocked (or a list the first run created).
             var stopped = args?.Game;

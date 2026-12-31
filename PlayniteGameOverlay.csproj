@@ -225,6 +225,8 @@
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.Data" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Xml" />
     <Reference Include="WindowsBase" />
   </ItemGroup>
@@ -290,6 +292,7 @@
     <Compile Include="UpdateChecker.cs" />
     <Compile Include="PowerPlan.cs" />
     <Compile Include="CpuAffinity.cs" />
+    <Compile Include="RtLayer.cs" />
     <Compile Include="PadGate.cs" /> <!-- pad-gate -->
     <Compile Include="VramBudget.cs" />
     <Compile Include="VramLog.cs" />
