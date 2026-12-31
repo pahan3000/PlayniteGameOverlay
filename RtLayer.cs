@@ -42,6 +42,10 @@ namespace PlayniteGameOverlay
         public class Asset { public string name { get; set; } public string browser_download_url { get; set; } }
         public class Release { public string tag_name { get; set; } public List<Asset> assets { get; set; } }
 
+        public static Action<List<Game>> Changed;  // a toggle was switched: the Play button must follow
+        public static bool IsOn(Guid game) => state.Games.Contains(game);
+        public static bool Any => state.Games.Count > 0;
+
         private static string StateFile => Path.Combine(root, "state.json");
         private static void Save() => File.WriteAllText(StateFile, Serialization.ToJson(state));
         private static string Dir(bool nightly) => Path.Combine(root, nightly ? "nightly" : "stable");
@@ -110,33 +114,49 @@ namespace PlayniteGameOverlay
             }
         }
 
-        // One card per channel, used by Global settings and by the download window.
+        // Rows like the rest of Global settings; also used by the download window.
         public static FrameworkElement CreateDownloads()
         {
             var panel = new StackPanel();
             if (root == null) return panel;
-            panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 10),
-                Text = "For GTX 16xx cards. Lets some games that need ray tracing run. Experimental: tested only with Gears of War: E-Day on a GTX 1660 Ti." });
+            var rows = new List<Border>();
             var refresh = new List<Action>();
+            Action<string, string, UIElement, UIElement> row = (title, note, right, below) =>
+            {
+                var dock = new DockPanel();
+                if (right != null) { DockPanel.SetDock(right, Dock.Right); dock.Children.Add(right); }
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+                text.Children.Add(new TextBlock { Text = title });
+                if (note != null) text.Children.Add(new TextBlock { Text = note, Opacity = 0.65, TextWrapping = TextWrapping.Wrap });
+                if (below != null) text.Children.Add(below);
+                dock.Children.Add(text);
+                var border = new Border { Child = dock };
+                rows.Add(border);
+                panel.Children.Add(border);
+            };
+
+            var version = new ComboBox { Width = 140, VerticalAlignment = VerticalAlignment.Center };
+            version.Items.Add("Stable");
+            version.Items.Add("Nightly");
+            version.SelectedIndex = state.Nightly ? 1 : 0;
+            version.SelectionChanged += (s, e) => { state.Nightly = version.SelectedIndex == 1; Save(); };
+            row("Version to use", "For GTX 16xx cards. Experimental.", version, null);
+
             foreach (var channel in new[] { false, true })
             {
                 bool nightly = channel;
-                var card = new StackPanel();
-                var use = new RadioButton { GroupName = "RtChannel" + panel.GetHashCode(), FontWeight = FontWeights.SemiBold,
-                    Content = nightly ? "Nightly (newest, untested)" : "Stable", IsChecked = state.Nightly == nightly };
-                var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.7, Margin = new Thickness(0, 4, 0, 6) };
-                var bar = new ProgressBar { IsIndeterminate = true, Height = 4, Margin = new Thickness(0, 0, 0, 6), Visibility = Visibility.Collapsed };
-                var get = new Button { MinWidth = 96, Margin = new Thickness(0, 0, 6, 0) };
-                var remove = new Button { Content = "Remove", MinWidth = 96 };
+                var status = new TextBlock { Opacity = 0.65, TextWrapping = TextWrapping.Wrap };
+                var bar = new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+                var get = new Button { MinWidth = 90 };
+                var remove = new Button { Content = "Remove", MinWidth = 90, Margin = new Thickness(6, 0, 0, 0) };
                 Action show = () =>
                 {
-                    var version = Installed(nightly);
-                    status.Text = version == null ? "Not installed" : "Installed: " + version;
-                    get.Content = version == null ? "Install" : "Update";
-                    remove.IsEnabled = version != null;
+                    var installed = Installed(nightly);
+                    status.Text = installed ?? (nightly ? "Newest code, untested. Not installed." : "Not installed");
+                    get.Content = installed == null ? "Install" : "Update";
+                    remove.Visibility = installed == null ? Visibility.Collapsed : Visibility.Visible;
                 };
                 refresh.Add(show);
-                use.Checked += (s, e) => { state.Nightly = nightly; Save(); };
                 get.Click += async (s, e) =>
                 {
                     get.IsEnabled = remove.IsEnabled = false;
@@ -146,7 +166,7 @@ namespace PlayniteGameOverlay
                     try { await Task.Run(() => DownloadAsync(nightly)); }
                     catch (Exception ex) { error = ex.Message; }
                     bar.Visibility = Visibility.Collapsed;
-                    get.IsEnabled = true;
+                    get.IsEnabled = remove.IsEnabled = true;
                     show();
                     if (error != null) status.Text = "Download failed: " + error;
                 };
@@ -155,17 +175,23 @@ namespace PlayniteGameOverlay
                     try { Directory.Delete(Dir(nightly), true); show(); }
                     catch (Exception ex) { status.Text = "Could not remove: " + ex.Message; }
                 };
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 buttons.Children.Add(get);
                 buttons.Children.Add(remove);
-                card.Children.Add(use);
-                card.Children.Add(status);
-                card.Children.Add(bar);
-                card.Children.Add(buttons);
-                panel.Children.Add(new Border { Child = card, BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 8) });
+                var under = new StackPanel();
+                under.Children.Add(status);
+                under.Children.Add(bar);
+                row(nightly ? "Nightly build" : "Stable build", null, buttons, under);
             }
-            panel.Loaded += (s, e) => refresh.ForEach(r => r());
+
+            panel.Loaded += (s, e) =>
+            {
+                refresh.ForEach(r => r());
+                var style = panel.TryFindResource("SettingRow") as Style; // the settings page has it
+                foreach (var border in rows)
+                    if (style != null) border.Style = style;
+                    else { border.Padding = new Thickness(12); border.BorderBrush = Brushes.DimGray; border.BorderThickness = new Thickness(0, 0, 0, 1); }
+            };
             return panel;
         }
 
@@ -196,13 +222,14 @@ namespace PlayniteGameOverlay
                 if (games.Any(g => Find(g, "EasyAntiCheat|start_protected_game").Any()) && !ConfirmEac()) { toggle.IsChecked = false; return; }
                 state.Games = state.Games.Union(games.Select(g => g.Id)).ToList();
                 Save();
+                Changed?.Invoke(games);
                 if (Installed() == null) Download();
             };
-            toggle.Unchecked += (s, e) => { state.Games.RemoveAll(id => games.Any(g => g.Id == id)); Save(); };
+            toggle.Unchecked += (s, e) => { state.Games.RemoveAll(id => games.Any(g => g.Id == id)); Save(); Changed?.Invoke(games); };
             var page = new Button { Content = "Download page…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
             page.Click += (s, e) => ShowDownloadPage();
             stack.Children.Add(toggle);
-            stack.Children.Add(textBlock("Experimental. Works when Playnite starts the game's .exe itself."));
+            stack.Children.Add(textBlock("Experimental. When on, Playnite starts the game's .exe itself (keep Steam running)."));
             stack.Children.Add(page);
             panel.Children.Add(makeSection("GTX 16 ray tracing", "RtIconGeometry", makeRow(stack)));
         }
@@ -295,7 +322,8 @@ namespace PlayniteGameOverlay
                 var layer = LayerDir();
                 if (layer == null) { Note("not downloaded yet, open the download page."); return; }
                 // Unreal games: the real program is the Shipping .exe, not the small one at the top.
-                var real = Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
+                var real = exe != null && exe.IndexOf("\\Binaries\\", StringComparison.OrdinalIgnoreCase) >= 0 ? exe
+                    : Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
                 if (real == null) { Note("no .exe found for " + game.Name + ". Install folder: " + (Folder(game) ?? "not set in Playnite (Edit game > Installation)")); return; }
                 var dir = Path.GetDirectoryName(real);
                 state.GameDir = dir;

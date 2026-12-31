@@ -378,6 +378,11 @@ namespace PlayniteGameOverlay
             Trainer.Folder = System.IO.Path.Combine(GetPluginUserDataPath(), "trainer"); // trainer
             GpuDefault.Init(playniteAPI, GetPluginUserDataPath(), () => ReadGpuGames(), Settings); // gpu-default
             RtLayer.Init(playniteAPI, GetPluginUserDataPath()); // rt-layer
+            RtLayer.Changed = games =>
+            {
+                foreach (var game in games) // only these games: hand their Play button to us, or give it back
+                    if (ApplyInstantPlayLibraryFlag(game, null)) playniteAPI.Database.Games.Update(game);
+            };
             GpuDefault.StartAuto(); // gpu-default: applies to new games automatically, no launch or button needed
 
             DesktopControllerNav.Initialize(playniteAPI);
@@ -2387,12 +2392,20 @@ namespace PlayniteGameOverlay
         /// than Steam this also requires that the program to start can actually be found, so a game is never
         /// left without a way to launch.
         /// </summary>
+        private static string RtLaunchExe(Game game) // rt-layer
+        {
+            try { return SteamInstantPlay.ResolveLaunch(game)?.Exe; }
+            catch { return null; }
+        }
+
         private bool InstantPlayOwnsPlay(Game g)
         {
             var store = SteamInstantPlay.GetStore(g);
-            if (store == InstantStore.None || !StoreInstantPlayEnabled(store)) return false;
-            if (Settings.IsInstantPlayDisabledFor(g.Id)) return false;
-            if (store != InstantStore.Steam)
+            // rt-layer: the layer only reaches a game that Playnite starts itself.
+            bool rt = RtLayer.IsOn(g.Id);
+            if (store == InstantStore.None || (!rt && !StoreInstantPlayEnabled(store))) return false;
+            if (!rt && Settings.IsInstantPlayDisabledFor(g.Id)) return false;
+            if (rt || store != InstantStore.Steam)
             {
                 try
                 {
@@ -2671,7 +2684,7 @@ namespace PlayniteGameOverlay
         {
             try
             {
-                if (args?.NewValue == null || !AnyInstantPlayEnabled())
+                if (args?.NewValue == null || (!AnyInstantPlayEnabled() && !RtLayer.Any))
                     return;
 
                 foreach (var game in args.NewValue)
@@ -2721,9 +2734,10 @@ namespace PlayniteGameOverlay
             if (Settings == null || args?.Game == null)
                 yield break;
             var store = SteamInstantPlay.GetStore(args.Game);
-            if (store == InstantStore.None || !StoreInstantPlayEnabled(store))
+            bool rt = RtLayer.IsOn(args.Game.Id); // rt-layer
+            if (store == InstantStore.None || (!rt && !StoreInstantPlayEnabled(store)))
                 yield break;
-            if (Settings.IsInstantPlayDisabledFor(args.Game.Id))
+            if (!rt && Settings.IsInstantPlayDisabledFor(args.Game.Id))
                 yield break;
 
             // Keep the normal Steam library action excluded persistently.
@@ -3794,7 +3808,7 @@ namespace PlayniteGameOverlay
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
             VramBudget.Sync(Settings, args?.Game); // vram-budget
-            if (args?.Game != null) RtLayer.GameStarting(args.Game, ResolveGameExecutable(args.Game, args.SourceAction)); // rt-layer
+            if (args?.Game != null) RtLayer.GameStarting(args.Game, ResolveGameExecutable(args.Game, args.SourceAction) ?? RtLaunchExe(args.Game)); // rt-layer
             RecompOverlayAchievements.GameStarting(args?.Game, playniteAPI); // recomp-host
             // Cover the interval before Playnite sets IsLaunching/IsRunning.
             _linkLaunchGuards[args?.Game?.Id ?? Guid.Empty] = DateTime.UtcNow.AddSeconds(30).Ticks;
