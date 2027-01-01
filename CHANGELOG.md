@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Downloads section: install, update and remove Cheat Engine; the GTX 16 ray tracing layer shows there on GTX 16xx cards only
+- Cheats: FLiNG trainer and Cheat Engine are listed separately, use either one
 - GTX 16 ray tracing: the VRAM limit now works with it (needs the updated RT layer)
 - GTX 16 ray tracing: Suspend only minimizes the game, freezing it could crash it
 - GTX 16 ray tracing: the files stay in the game folder while the switch is on

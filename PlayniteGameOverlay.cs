@@ -3554,7 +3554,7 @@ namespace PlayniteGameOverlay
             yield return new MainMenuItem
             {
                 MenuSection = "@Playnite Overlay 3000",
-                Description = "GTX 16 ray tracing (download)…",
+                Description = "Downloads…",
                 Action = a => RtLayer.ShowDownloadPage()
             };
             yield return new MainMenuItem

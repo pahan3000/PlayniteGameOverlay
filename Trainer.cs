@@ -546,6 +546,9 @@ Alt+Num 7|FOV|100";
                     stack.Children.Clear();
                     var info = Get(game);
                     bool busy = Downloading(game);
+                    var trainerTitle = textBlock("FLiNG trainer");
+                    trainerTitle.FontWeight = FontWeights.SemiBold;
+                    stack.Children.Add(trainerTitle);
                     var status = textBlock(message ?? (busy ? "Downloading..." : info == null ? "No trainer downloaded for this game." : IOPath.GetFileNameWithoutExtension(info.Exe)));
                     status.TextWrapping = TextWrapping.Wrap;
                     stack.Children.Add(status);
@@ -556,6 +559,21 @@ Alt+Num 7|FOV|100";
                         auto.Click += (a, e) => SetAuto(game, auto.IsChecked == true);
                         stack.Children.Add(auto);
                     }
+
+                    Action<string> heading = text =>
+                    {
+                        var label = textBlock(text);
+                        label.FontWeight = FontWeights.SemiBold;
+                        label.Margin = new Thickness(0, 14, 0, 0);
+                        stack.Children.Add(label);
+                    };
+                    Action engine = () =>
+                    {
+                        heading("Cheat Engine");
+                        var b = new Button { Content = CheatEngine.ButtonText, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+                        b.Click += (a, e) => CheatEngine.ShowOrInstall();
+                        stack.Children.Add(b);
+                    };
 
                     var buttons = new System.Windows.Controls.WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
                     Action<string, Action<Button>> add = (text, click) =>
@@ -590,11 +608,10 @@ Alt+Num 7|FOV|100";
                             fill(null);
                         });
                     }
-                    add(CheatEngine.ButtonText, b => CheatEngine.ShowOrInstall());
                     stack.Children.Add(buttons);
 
                     var cheats = List(game, title);
-                    if (cheats.Count == 0) return;
+                    if (cheats.Count == 0) { engine(); return; }
                     var on = new HashSet<string>();
                     var values = new Dictionary<string, double>();
                     Load(game, on, values);
@@ -638,6 +655,7 @@ Alt+Num 7|FOV|100";
                         };
                         stack.Children.Add(field);
                     }
+                    engine();
                 };
                 fill(null);
                 panel.Children.Add(makeSection("Cheats", "TrainerIconGeometry", makeRow(stack)));
@@ -924,7 +942,12 @@ Alt+Num 7|FOV|100";
 
         private void FocusFirstTrainerRow()
         {
-            Dispatcher.BeginInvoke(new Action(() => (_trainerRows.Children.Count > 0 ? (UIElement)_trainerRows.Children[0] : _trainerPanel).Focus()), DispatcherPriority.Loaded);
+            Dispatcher.BeginInvoke(new Action(() => (_trainerRows.Children.OfType<Button>().FirstOrDefault() ?? (UIElement)_trainerPanel).Focus()), DispatcherPriority.Loaded);
+        }
+
+        private void AddTrainerHeading(string text)
+        {
+            _trainerRows.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(4, 10, 4, 6), Foreground = _trainerStatus.Foreground });
         }
 
         private void AddTrainerAction(string text, Action<Button> click)
@@ -948,6 +971,7 @@ Alt+Num 7|FOV|100";
                 : System.IO.Path.GetFileNameWithoutExtension(info.Exe));
             _trainerRows.Children.Clear();
 
+            AddTrainerHeading("FLiNG trainer");
             if (info != null)
             {
                 AddTrainerAction("Start trainer", b => { Hide(); Trainer.Start(game); });
@@ -958,7 +982,6 @@ Alt+Num 7|FOV|100";
                     b.Content = "Start with game: " + (auto ? "On" : "Off");
                 });
             }
-            AddTrainerAction(CheatEngine.ButtonText, b => { Hide(); CheatEngine.ShowOrInstall(); });
             if (!busy)
             {
                 AddTrainerAction(info == null ? "Download from FLiNG" : "Update from FLiNG", b =>
@@ -1016,6 +1039,8 @@ Alt+Num 7|FOV|100";
                 row.GotFocus += (s, e) => row.BringIntoView();
                 _trainerRows.Children.Add(row);
             }
+            AddTrainerHeading("Cheat Engine");
+            AddTrainerAction(CheatEngine.ButtonText, b => { Hide(); CheatEngine.ShowOrInstall(); });
         }
 
         private string TrainerRowText(Cheat cheat)

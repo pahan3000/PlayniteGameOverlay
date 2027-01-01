@@ -298,6 +298,7 @@
     <Compile Include="VramLog.cs" />
     <Compile Include="Trainer.cs" />
     <Compile Include="CheatEngine.cs" />
+    <Compile Include="Downloads.cs" />
     <Compile Include="UpdatePicker.cs" />
     <Compile Include="TrainerQuiet.cs" />
     <Compile Include="GpuInfo.cs" />

@@ -55,12 +55,15 @@ namespace PlayniteGameOverlay
             public bool? Logs { get; set; }           // null: as in Global settings
             public bool? CrashTracking { get; set; }
         }
-        public class Asset { public string name { get; set; } public string browser_download_url { get; set; } }
+        public class Asset { public string name { get; set; } public string browser_download_url { get; set; } public string updated_at { get; set; } }
         public class Release { public string tag_name { get; set; } public List<Asset> assets { get; set; } }
 
         public static Action<List<Game>> Changed;  // a toggle was switched: the Play button must follow
-        public static bool IsOn(Guid game) => state.Games.Contains(game);
-        public static bool Any => state.Games.Count > 0;
+        private static bool? supported;
+        /// <summary>Only GTX 16xx cards see or use the layer.</summary>
+        public static bool Supported => supported ?? (supported = Regex.IsMatch(GpuInfo.Dedicated?.Name ?? "", @"GTX\s*16\d\d", RegexOptions.IgnoreCase)).Value;
+        public static bool IsOn(Guid game) => Supported && state.Games.Contains(game);
+        public static bool Any => Supported && state.Games.Count > 0;
         public static bool Running => active != Guid.Empty; // a game with the layer is running
 
         private static string StateFile => Path.Combine(root, "state.json");
@@ -121,15 +124,37 @@ namespace PlayniteGameOverlay
             if (error != null) api.Dialogs.ShowErrorMessage("Download failed: " + error.Message, "GTX 16 ray tracing");
         }
 
+        private static async Task<Asset> Latest(HttpClient http, bool nightly)
+        {
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteOverlay3000");
+            var all = Serialization.FromJson<List<Release>>(await http.GetStringAsync(Releases));
+            var release = all.FirstOrDefault(r => (r.tag_name == "nightly") == nightly);
+            return release?.assets?.FirstOrDefault(a => a.name.EndsWith(".zip"));
+        }
+
+        // null: could not check
+        private static async Task<bool?> HasUpdate(bool nightly)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                using (var http = new HttpClient())
+                {
+                    var asset = await Latest(http, nightly);
+                    if (asset == null) return null;
+                    var stamp = Path.Combine(Dir(nightly), "release.txt");
+                    return File.Exists(stamp) ? File.ReadAllText(stamp) != asset.updated_at : Installed(nightly) != asset.name;
+                }
+            }
+            catch { return null; }
+        }
+
         private static async Task DownloadAsync(bool nightly)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var http = new HttpClient())
             {
-                http.DefaultRequestHeaders.UserAgent.ParseAdd("PlayniteOverlay3000");
-                var all = Serialization.FromJson<List<Release>>(await http.GetStringAsync(Releases));
-                var release = all.FirstOrDefault(r => (r.tag_name == "nightly") == nightly);
-                var asset = release?.assets?.FirstOrDefault(a => a.name.EndsWith(".zip"));
+                var asset = await Latest(http, nightly);
                 if (asset == null) throw new InvalidOperationException("No " + (nightly ? "nightly" : "stable") + " release is published yet.");
                 var zip = Path.Combine(root, (nightly ? "nightly" : "stable") + ".zip");
                 File.WriteAllBytes(zip, await http.GetByteArrayAsync(asset.browser_download_url));
@@ -139,6 +164,7 @@ namespace PlayniteGameOverlay
                 ZipFile.ExtractToDirectory(zip, fresh);
                 KeepWhatGamesNeed(fresh);
                 File.WriteAllText(Path.Combine(fresh, "version.txt"), asset.name);
+                File.WriteAllText(Path.Combine(fresh, "release.txt"), asset.updated_at ?? "");
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
                 Directory.Move(fresh, dir);
                 File.Delete(zip);
@@ -310,6 +336,14 @@ namespace PlayniteGameOverlay
                     remove.Visibility = installed == null ? Visibility.Collapsed : Visibility.Visible;
                 };
                 refresh.Add(show);
+                panel.Loaded += async (s, e) =>
+                {
+                    if (Installed(nightly) == null) return;
+                    var newer = await HasUpdate(nightly);
+                    if (!get.IsEnabled || Installed(nightly) == null) return; // busy or removed meanwhile
+                    status.Text = Installed(nightly) + (newer == null ? " (could not check for updates)" : newer.Value ? " (update available)" : " (up to date)");
+                    get.Content = newer == false ? "Reinstall" : "Update";
+                };
                 get.Click += async (s, e) =>
                 {
                     get.IsEnabled = remove.IsEnabled = false;
@@ -401,14 +435,15 @@ namespace PlayniteGameOverlay
         public static void ShowDownloadPage()
         {
             var window = api.Dialogs.CreateWindow(new WindowCreationOptions { ShowMaximizeButton = false, ShowMinimizeButton = false });
-            window.Title = "GTX 16 ray tracing";
-            window.Width = 460;
+            window.Title = "Downloads";
+            window.Width = 520;
             window.SizeToContent = SizeToContent.Height;
+            window.MaxHeight = SystemParameters.WorkArea.Height * 0.9;
             window.Owner = api.Dialogs.GetCurrentAppWindow();
             window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            var content = CreateDownloads();
+            var content = Downloads.Create();
             content.Margin = new Thickness(20);
-            window.Content = content;
+            window.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content };
             window.ShowDialog();
         }
 
@@ -416,7 +451,7 @@ namespace PlayniteGameOverlay
             Func<string, string, FrameworkElement, Expander> makeSection, Func<FrameworkElement, Border> makeRow,
             Func<string, TextBlock> textBlock, Window window)
         {
-            if (games == null || games.Count == 0 || root == null) return;
+            if (!Supported || games == null || games.Count == 0 || root == null) return;
             window.Resources["RtIconGeometry"] = Geometry.Parse("M12,2 L14,10 L22,12 L14,14 L12,22 L10,14 L2,12 L10,10 Z");
             var rows = new StackPanel();
             Action<FrameworkElement> add = content =>
@@ -572,7 +607,7 @@ namespace PlayniteGameOverlay
 
         public static void GameStarting(Game game, string exe, int vramMb)
         {
-            if (game == null || root == null || !state.Games.Contains(game.Id)) return;
+            if (game == null || root == null || !IsOn(game.Id)) return;
             try
             {
                 Restore();
@@ -689,7 +724,7 @@ namespace PlayniteGameOverlay
         {
             foreach (var game in games)
             {
-                if (!state.Games.Contains(game.Id) || game.Id == active) continue;
+                if (!IsOn(game.Id) || game.Id == active) continue;
                 try
                 {
                     var layer = LayerDir();
@@ -706,7 +741,7 @@ namespace PlayniteGameOverlay
         {
             foreach (var pair in state.Placed.ToList())
             {
-                if (state.Games.Any(id => id.ToString() == pair.Key) || active.ToString() == pair.Key) continue;
+                if ((Supported && state.Games.Any(id => id.ToString() == pair.Key)) || active.ToString() == pair.Key) continue;
                 try { Unplace(pair.Value); state.Placed.Remove(pair.Key); }
                 catch (Exception ex) { Note("files not removed yet, close the game: " + ex.Message); }
             }

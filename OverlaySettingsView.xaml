@@ -1207,15 +1207,15 @@
         </Expander>
         </StackPanel>
       </Expander>
-      <!-- GTX 16 ray tracing downloads -->
+      <!-- Downloads -->
       <Expander IsExpanded="False" Margin="0,0,0,6">
         <Expander.Header>
           <StackPanel Orientation="Horizontal">
             <Path Style="{StaticResource Win11OutlineIcon}" Data="M12,3 L12,15 M7,10 L12,15 L17,10 M4,20 L20,20"/>
-            <TextBlock Text="GTX 16 ray tracing" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
+            <TextBlock Text="Downloads" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
           </StackPanel>
         </Expander.Header>
-        <ContentControl x:Name="RtDownloadsHost" Focusable="False"/>
+        <ContentControl x:Name="DownloadsHost" Focusable="False"/>
       </Expander>
       <!-- Buttons -->
       <Expander IsExpanded="False" Margin="0,0,0,6">
@@ -1497,9 +1497,7 @@
           <Border Style="{StaticResource SettingRow}">
             <StackPanel>
               <CheckBox Content="Cheats button in the overlay" IsChecked="{Binding ShowTrainerButton}" Margin="0"/>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Start a game and open the overlay: the Cheats button is above Exit Game. Download, start and remove the game's FLiNG trainer there. Off also stops trainers from starting with games."/>
-              <Button Content="Show or install Cheat Engine" HorizontalAlignment="Left" Margin="0,8,0,0" Click="CheatEngineButton_Click"/>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Use it in single player only. If the installer offers other programs, decline them."/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Start a game and open the overlay: the Cheats button is above Exit Game. It holds the game's FLiNG trainer and Cheat Engine, use whichever you like. Single player only. Off also stops trainers from starting with games."/>
             </StackPanel>
           </Border>
         </StackPanel>

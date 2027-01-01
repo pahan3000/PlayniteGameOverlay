@@ -339,8 +339,6 @@ namespace PlayniteGameOverlay
             }
         }
 
-        private void CheatEngineButton_Click(object sender, RoutedEventArgs e) => CheatEngine.ShowOrInstall();
-
         private void UpdateOpenButton_Click(object sender, RoutedEventArgs e)
         {
             var b = sender as Button;
