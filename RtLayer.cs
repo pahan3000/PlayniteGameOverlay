@@ -547,6 +547,10 @@ namespace PlayniteGameOverlay
 
         private static void Note(string text) => api.Notifications.Add(new NotificationMessage("rtlayer", "GTX 16 ray tracing: " + text, NotificationType.Info));
 
+        // True when GameStarting will use the layer for this game.
+        internal static bool WillUse(Game game) => game != null && root != null && IsOn(game.Id)
+            && LayerDir() != null && !Find(game, "BattlEye|^BEService").Any();
+
         public static void GameStarting(Game game, string exe, int vramMb)
         {
             if (game == null || root == null || !IsOn(game.Id)) return;

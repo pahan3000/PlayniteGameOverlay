@@ -7,6 +7,10 @@
 static HMODULE real; // system dxgi.dll
 static UINT64 limitBytes = 4096ull << 20;
 static char dir[MAX_PATH];
+static bool dxvk; // the game folder has DXVK's dxgi.dll
+
+// DXVK reports an NVIDIA card as AMD by default
+static bool Ours(UINT vendor) { return vendor == 0x10DE || (dxvk && vendor == 0x1002); }
 
 static void Log(const char* text, UINT64 a = 0, UINT64 b = 0) {
     char path[MAX_PATH + 32];
@@ -25,7 +29,7 @@ static MemFn oMem;
 // All DXGI_ADAPTER_DESC versions start with the same fields
 static void Shrink(void* out) {
     DXGI_ADAPTER_DESC* d = (DXGI_ADAPTER_DESC*)out;
-    if (d->VendorId == 0x10DE && d->DedicatedVideoMemory > limitBytes)
+    if (Ours(d->VendorId) && d->DedicatedVideoMemory > limitBytes)
         d->DedicatedVideoMemory = (SIZE_T)limitBytes;
 }
 #define DESC_HOOK(N) static HRESULT STDMETHODCALLTYPE hDesc##N(void* self, void* out) { \
@@ -36,7 +40,7 @@ static HRESULT STDMETHODCALLTYPE hMem(void* self, UINT node, DXGI_MEMORY_SEGMENT
     HRESULT hr = oMem(self, node, group, info);
     DXGI_ADAPTER_DESC d;
     if (FAILED(hr) || group != DXGI_MEMORY_SEGMENT_GROUP_LOCAL) return hr;
-    if (FAILED(oDesc(self, &d)) || d.VendorId != 0x10DE) return hr;
+    if (FAILED(oDesc(self, &d)) || !Ours(d.VendorId)) return hr;
     static LONG once = 0;
     if (!InterlockedExchange(&once, 1)) Log("game asked for budget: real, reported (MB)", info->Budget >> 20,
                                             (info->Budget < limitBytes ? info->Budget : limitBytes) >> 20);
@@ -95,6 +99,12 @@ extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID id, void** out) 
 // Loaded under another name: the game never calls our DXGI exports,
 // so patch the adapters ourselves. The vtables are shared with whatever factory the game makes.
 static DWORD WINAPI HookNow(LPVOID) {
+    // Hook the DXGI the game uses: with DXVK that is the one in its folder, not the system one.
+    if (dxvk) {
+        char path[MAX_PATH + 32];
+        snprintf(path, sizeof path, "%sdxgi.dll", dir);
+        real = LoadLibraryA(path);
+    }
     void* factory = nullptr;
     if (SUCCEEDED(Create<REFIID>("CreateDXGIFactory1", &factory, __uuidof(IDXGIFactory1))) && factory) {
         ((IUnknown*)factory)->Release();
@@ -121,8 +131,9 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
     char path[MAX_PATH + 32];
     snprintf(path, sizeof path, "%svramfix.txt", dir);
     if (FILE* f = fopen(path, "r")) {
-        unsigned mb = 0;
-        if (fscanf(f, "%u", &mb) == 1 && mb >= 1024) limitBytes = (UINT64)mb << 20;
+        unsigned mb = 0, local = 0;
+        if (fscanf(f, "%u %u", &mb, &local) >= 1 && mb >= 1024) limitBytes = (UINT64)mb << 20;
+        dxvk = local == 1;
         fclose(f);
     }
     Log("loaded, limit (MB)", limitBytes >> 20);

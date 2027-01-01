@@ -170,6 +170,12 @@ namespace PlayniteGameOverlay
                 foreach (var n in Names)
                 {
                     var f = Path.Combine(d, n);
+                    // an older version let the RT layer set our dll aside; drop it, so it is not put back
+                    if (Contains(f + ".gtx16_backup", Marker))
+                    {
+                        File.Delete(f + ".gtx16_backup");
+                        File.WriteAllText(f + ".gtx16_added", "added by Playnite Overlay");
+                    }
                     if (!Contains(f, Marker)) continue;
                     File.Delete(f);
                     File.Delete(Path.Combine(d, "vramfix.txt"));
@@ -183,12 +189,12 @@ namespace PlayniteGameOverlay
             if (changed) File.WriteAllLines(conf, lines);
         }
 
-        private static void Put(string dir, string name, int mb)
+        private static void Put(string dir, string name, int mb, bool dxvk)
         {
             Directory.CreateDirectory(dir);
             using (var src = typeof(VramBudget).Assembly.GetManifestResourceStream("vramfix.dll"))
             using (var dst = File.Create(Path.Combine(dir, name))) src.CopyTo(dst);
-            File.WriteAllText(Path.Combine(dir, "vramfix.txt"), mb.ToString());
+            File.WriteAllText(Path.Combine(dir, "vramfix.txt"), mb + (dxvk ? " 1" : ""));
         }
 
         /// <summary>Makes the game folder match the settings. Returns a line for the user.</summary>
@@ -212,6 +218,9 @@ namespace PlayniteGameOverlay
                 if (new[] { root, dir }.Any(r => Directory.Exists(Path.Combine(r, "EasyAntiCheat")) || Directory.Exists(Path.Combine(r, "BattlEye"))))
                     return "Not installed: this game has anti-cheat.";
 
+                // the RT layer brings its own DXVK and gets the limit when the game starts
+                if (RtLayer.WillUse(game)) return "Set " + mb + " MB" + auto + " through GTX 16 ray tracing.";
+
                 var dxgi = Path.Combine(dir, "dxgi.dll");
                 bool dxvkDxgi = IsProduct(dxgi, "DXVK");
                 bool dxvk9 = IsProduct(Path.Combine(dir, "d3d9.dll"), "DXVK");
@@ -222,13 +231,14 @@ namespace PlayniteGameOverlay
                     // on top, so the keys do not land inside an [app.exe] block
                     lines.InsertRange(0, new[] { ConfTag, "dxgi.maxDeviceMemory = " + mb, ConfTag, "d3d9.maxAvailableMemory = " + Math.Min(mb, 4096) });
                     File.WriteAllLines(conf, lines);
-                    return "Set " + mb + " MB" + auto + " in dxvk.conf (DXVK).";
                 }
+                // dxvk.conf only shrinks the card size; our dll is still needed for the live budget
+                string confOnly = dxvkDxgi || dxvk9 ? "Set " + mb + " MB" + auto + " in dxvk.conf (DXVK), card size only: " : null;
 
                 bool optiScaler = File.Exists(Path.Combine(dir, "OptiScaler.ini"));
                 bool x64;
                 var exeImports = Imports(dir, "*.exe", out x64);
-                if (!x64) return "Not installed: no 64-bit game exe here. Pick the game's exe.";
+                if (!x64) return confOnly != null ? confOnly + "no 64-bit game exe here." : "Not installed: no 64-bit game exe here. Pick the game's exe.";
                 bool unused;
                 var dllImports = Imports(dir, "*.dll", out unused);
                 // a proxy is only loaded if something asks for that name, and must not replace another mod's file
@@ -236,9 +246,9 @@ namespace PlayniteGameOverlay
                 var name = free.FirstOrDefault(n => n == "dxgi.dll")
                     ?? free.FirstOrDefault(exeImports.Contains)
                     ?? free.FirstOrDefault(dllImports.Contains);
-                if (name == null) return "Not installed: no free DLL name that this game loads.";
-                Put(dir, name, mb);
-                return "Set " + mb + " MB" + auto + " as " + name + ".";
+                if (name == null) return confOnly != null ? confOnly + "no free DLL name for the live budget." : "Not installed: no free DLL name that this game loads.";
+                Put(dir, name, mb, dxvkDxgi);
+                return "Set " + mb + " MB" + auto + " as " + name + (confOnly != null ? " and in dxvk.conf (DXVK)." : ".");
             }
             catch (Exception ex)
             {
