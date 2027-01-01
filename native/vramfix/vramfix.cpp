@@ -3,6 +3,7 @@
 #include <dxgi1_6.h>
 #include <cstdio>
 #include "forward.inc"
+#include "vram_ask.h"
 
 static HMODULE real; // system dxgi.dll
 static UINT64 limitBytes = 4096ull << 20;
@@ -44,7 +45,20 @@ static HRESULT STDMETHODCALLTYPE hMem(void* self, UINT node, DXGI_MEMORY_SEGMENT
     static LONG once = 0;
     if (!InterlockedExchange(&once, 1)) Log("game asked for budget: real, reported (MB)", info->Budget >> 20,
                                             (info->Budget < limitBytes ? info->Budget : limitBytes) >> 20);
-    if (info->Budget > limitBytes) info->Budget = limitBytes;
+    // a game that goes over the limit is asked for less until it is back under
+    static VramAsk ask;
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static UINT64 logged = 0;
+    static int lines = 0;
+    AcquireSRWLockExclusive(&lock);
+    UINT64 told = ask.told(limitBytes, info->Budget, info->CurrentUsage, GetTickCount64() / 1000.0);
+    if ((told > logged ? told - logged : logged - told) >= (256ull << 20) && lines < 200) {
+        logged = told;
+        lines++;
+        Log("game uses, told budget (MB)", info->CurrentUsage >> 20, told >> 20);
+    }
+    ReleaseSRWLockExclusive(&lock);
+    info->Budget = told;
     if (info->AvailableForReservation > limitBytes / 2) info->AvailableForReservation = limitBytes / 2;
     return hr;
 }

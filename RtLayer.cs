@@ -596,8 +596,9 @@ namespace PlayniteGameOverlay
                 }
                 Env("GTX16_CRUMBS", track ? "1" : "0");
                 if (track) Env("VKD3D_CONFIG", "fault");
-                // The overlay's VRAM limit: DXVK reports the smaller card, our layer the smaller live budget.
-                if (vramMb > 0) Env("GTX16_VRAM_MB", vramMb.ToString());
+                // The overlay's VRAM limit: DXVK reports the smaller card. The live budget comes from the
+                // overlay's own dll; the layer only does it when that dll could not be put in.
+                if (vramMb > 0 && !VramBudget.Installed(dir)) Env("GTX16_VRAM_MB", vramMb.ToString());
                 Env("DXVK_CONFIG", "dxgi.hideNvidiaGpu = False" + (vramMb > 0 ? "; dxgi.maxDeviceMemory = " + vramMb : ""));
                 if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 {
