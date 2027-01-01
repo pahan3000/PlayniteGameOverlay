@@ -596,6 +596,8 @@ namespace PlayniteGameOverlay
                     Env("VKD3D_DEBUG", "info");
                     Env("VKD3D_LOG_FILE", Path.Combine(logs, "vkd3d.log"));
                     Env("DXVK_LOG_PATH", logs);
+                    // DXVK repeats a monitor warning every frame, which made a 55 MB log.
+                    Env("DXVK_LOG_LEVEL", "error");
                 }
                 else
                 {
