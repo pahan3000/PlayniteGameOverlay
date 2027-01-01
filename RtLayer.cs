@@ -631,9 +631,6 @@ namespace PlayniteGameOverlay
             exe != null && exe.IndexOf("\\Binaries\\", StringComparison.OrdinalIgnoreCase) >= 0 ? exe
                 : Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
 
-        // Easy Anti-Cheat games keep the files only while they run: a start from the store must find the folder clean.
-        private static bool HasEac(Game game) => Find(game, "EasyAntiCheat|start_protected_game").Any();
-
         // Puts our files into the game folder, undoing an earlier time first. Returns the ReShade layer folder.
         private static string Place(Game game, string dir, string layer, bool useReShade)
         {
@@ -641,8 +638,7 @@ namespace PlayniteGameOverlay
             if (state.Placed.TryGetValue(key, out var old) && old != dir) Unplace(old);
             Unplace(dir);
             // Written down before touching the folder, so it can always be undone.
-            if (HasEac(game)) { state.Placed.Remove(key); state.GameDir = dir; }
-            else state.Placed[key] = dir;
+            state.Placed[key] = dir;
             Save();
             try
             {
@@ -675,7 +671,7 @@ namespace PlayniteGameOverlay
                 {
                     var layer = LayerDir();
                     var real = RealExe(game, null);
-                    if (layer == null || real == null || HasEac(game) || Find(game, "BattlEye|^BEService").Any()) continue;
+                    if (layer == null || real == null || Find(game, "BattlEye|^BEService").Any()) continue;
                     Place(game, Path.GetDirectoryName(real), layer, !OptionsOf(game.Id).NoReShade);
                 }
                 catch (Exception ex) { Note("files not added for " + game.Name + " (is it running?): " + ex.Message); }

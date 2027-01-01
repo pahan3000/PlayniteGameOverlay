@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing: Easy Anti-Cheat games keep the files while the switch is on, like other games
 - VRAM limit: with DXVK the live budget is limited too, and it no longer clashes with GTX 16 ray tracing
 - Downloads, Installed components and Updates sections work like the other extensions; GTX 16 ray tracing has its own settings section (GTX 16xx cards only)
 - Fixed the wrong Cheat Engine version number
