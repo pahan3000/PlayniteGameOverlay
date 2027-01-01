@@ -378,6 +378,7 @@ namespace PlayniteGameOverlay
             Trainer.Folder = System.IO.Path.Combine(GetPluginUserDataPath(), "trainer"); // trainer
             GpuDefault.Init(playniteAPI, GetPluginUserDataPath(), () => ReadGpuGames(), Settings); // gpu-default
             RtLayer.Init(playniteAPI, GetPluginUserDataPath()); // rt-layer
+            Downloads.Init(playniteAPI, GetPluginUserDataPath()); // downloads
             RtLayer.Changed = games =>
             {
                 foreach (var game in games) // only these games: hand their Play button to us, or give it back

@@ -122,6 +122,7 @@ namespace PlayniteGameOverlay
                 catch (Exception ex) { error = ex; }
             }, new GlobalProgressOptions("Downloading the GTX 16 ray tracing layer…", false) { IsIndeterminate = true });
             if (error != null) api.Dialogs.ShowErrorMessage("Download failed: " + error.Message, "GTX 16 ray tracing");
+            Downloads.Refresh();
         }
 
         private static async Task<Asset> Latest(HttpClient http, bool nightly)
@@ -296,13 +297,41 @@ namespace PlayniteGameOverlay
                 if (Regex.IsMatch(file, @"\.(exe|bat|ps1)$", RegexOptions.IgnoreCase)) File.Delete(file);
         }
 
-        // Rows like the rest of Global settings; also used by the download window.
-        public static FrameworkElement CreateDownloads()
+        // What the Downloads, Installed components and Updates sections work with. "own" is the user's build.
+        internal static readonly string[] Builds = { "stable", "nightly", "own" };
+        private static string BuildDir(string build) => build == "own" ? LocalDir : Dir(build == "nightly");
+        internal static string BuildVersion(string build) => root == null ? null : Version(BuildDir(build));
+        internal static Task<bool?> BuildHasUpdate(string build) => HasUpdate(build == "nightly");
+
+        internal static async Task InstallBuild(string build, string zip)
+        {
+            if (build == "own")
+            {
+                if (zip == null) await Task.Run(BuildFromSource); else await Task.Run(() => InstallOwn(zip));
+            }
+            else await Task.Run(() => DownloadAsync(build == "nightly"));
+            if (LayerDir() == null) { state.UseFolder = false; state.Local = build == "own"; state.Nightly = build == "nightly"; Save(); }
+        }
+
+        internal static bool BuildIsComplete(string build)
+        {
+            var dir = BuildDir(build);
+            if (!Directory.Exists(dir)) return false;
+            var json = Directory.GetFiles(dir, "gtx16_layer.json", SearchOption.AllDirectories).FirstOrDefault();
+            return json != null && Dlls.All(n => File.Exists(Path.Combine(Path.GetDirectoryName(json), "dx12", n)));
+        }
+
+        internal static void RemoveBuild(string build)
+        {
+            if (Directory.Exists(BuildDir(build))) Directory.Delete(BuildDir(build), true);
+        }
+
+        // The settings of the "GTX 16 ray tracing" section. Downloading is in Downloads.
+        public static FrameworkElement CreateSettings()
         {
             var panel = new StackPanel();
             if (root == null) return panel;
             var rows = new List<Border>();
-            var refresh = new List<Action>();
             Action<string, string, UIElement, UIElement> row = (title, note, right, below) =>
             {
                 var dock = new DockPanel();
@@ -320,90 +349,6 @@ namespace PlayniteGameOverlay
             var version = VersionBox();
             row("Version to use", "For GTX 16xx cards. Experimental.", version, null);
             row("My source folder", null, null, FolderControls(t => new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap }, version));
-
-            foreach (var channel in new[] { false, true })
-            {
-                bool nightly = channel;
-                var status = new TextBlock { Opacity = 0.65, TextWrapping = TextWrapping.Wrap };
-                var bar = new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
-                var get = new Button { MinWidth = 90 };
-                var remove = new Button { Content = "Remove", MinWidth = 90, Margin = new Thickness(6, 0, 0, 0) };
-                Action show = () =>
-                {
-                    var installed = Installed(nightly);
-                    status.Text = installed ?? (nightly ? "Newest code, untested. Not installed." : "Not installed");
-                    get.Content = installed == null ? "Install" : "Update";
-                    remove.Visibility = installed == null ? Visibility.Collapsed : Visibility.Visible;
-                };
-                refresh.Add(show);
-                panel.Loaded += async (s, e) =>
-                {
-                    if (Installed(nightly) == null) return;
-                    var newer = await HasUpdate(nightly);
-                    if (!get.IsEnabled || Installed(nightly) == null) return; // busy or removed meanwhile
-                    status.Text = Installed(nightly) + (newer == null ? " (could not check for updates)" : newer.Value ? " (update available)" : " (up to date)");
-                    get.Content = newer == false ? "Reinstall" : "Update";
-                };
-                get.Click += async (s, e) =>
-                {
-                    get.IsEnabled = remove.IsEnabled = false;
-                    bar.Visibility = Visibility.Visible;
-                    status.Text = "Downloading…";
-                    string error = null;
-                    try { await Task.Run(() => DownloadAsync(nightly)); }
-                    catch (Exception ex) { error = ex.Message; }
-                    bar.Visibility = Visibility.Collapsed;
-                    get.IsEnabled = remove.IsEnabled = true;
-                    show();
-                    if (error != null) status.Text = "Download failed: " + error;
-                };
-                remove.Click += (s, e) =>
-                {
-                    try { Directory.Delete(Dir(nightly), true); show(); }
-                    catch (Exception ex) { status.Text = "Could not remove: " + ex.Message; }
-                };
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                buttons.Children.Add(get);
-                buttons.Children.Add(remove);
-                var under = new StackPanel();
-                under.Children.Add(status);
-                under.Children.Add(bar);
-                row(nightly ? "Nightly build" : "Stable build", null, buttons, under);
-            }
-
-            var own = new TextBlock { Opacity = 0.65, TextWrapping = TextWrapping.Wrap };
-            var pick = new Button { Content = "From archive…", MinWidth = 110, VerticalAlignment = VerticalAlignment.Center };
-            Action showOwn = () => own.Text = Version(LocalDir) ?? "Install from a .zip file.";
-            refresh.Add(showOwn);
-            pick.Click += async (s, e) =>
-            {
-                var from = api.Dialogs.SelectFile("Zip archive|*.zip");
-                if (string.IsNullOrEmpty(from)) return;
-                pick.IsEnabled = false;
-                own.Text = "Unpacking…";
-                string error = null;
-                try { await Task.Run(() => InstallOwn(from)); version.SelectedIndex = 2; }
-                catch (Exception ex) { error = ex.Message; }
-                pick.IsEnabled = true;
-                showOwn();
-                if (error != null) own.Text = "Failed: " + error;
-            };
-            var make = new Button { Content = "Build from source", MinWidth = 130, Margin = new Thickness(6, 0, 0, 0) };
-            make.Click += async (s, e) =>
-            {
-                pick.IsEnabled = make.IsEnabled = false;
-                own.Text = "Building… this can take a few minutes.";
-                string error = null;
-                try { await Task.Run(BuildFromSource); version.SelectedIndex = 2; }
-                catch (Exception ex) { error = ex.Message; }
-                pick.IsEnabled = make.IsEnabled = true;
-                showOwn();
-                if (error != null) own.Text = "Failed: " + error;
-            };
-            var ownButtons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            ownButtons.Children.Add(pick);
-            ownButtons.Children.Add(make);
-            row("My own build", null, ownButtons, own);
 
             Func<bool, Action<bool>, CheckBox> option = (on, set) =>
             {
@@ -423,11 +368,8 @@ namespace PlayniteGameOverlay
 
             panel.Loaded += (s, e) =>
             {
-                refresh.ForEach(r => r());
                 var style = panel.TryFindResource("SettingRow") as Style; // the settings page has it
-                foreach (var border in rows)
-                    if (style != null) border.Style = style;
-                    else { border.Padding = new Thickness(12); border.BorderBrush = Brushes.DimGray; border.BorderThickness = new Thickness(0, 0, 0, 1); }
+                if (style != null) foreach (var border in rows) border.Style = style;
             };
             return panel;
         }

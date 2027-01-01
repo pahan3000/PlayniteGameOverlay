@@ -35,7 +35,17 @@ namespace PlayniteGameOverlay
                 // The GPU choice only exists on PCs with an integrated GPU AND an NVIDIA card.
                 try { GpuSettingsRow.Visibility = GpuHardware.HasIntegratedAndNvidia ? Visibility.Visible : Visibility.Collapsed; } catch { }
                 FillVramPresets(); // vram-presets
-                if (DownloadsHost.Content == null) DownloadsHost.Content = Downloads.Create(); // downloads
+                if (DownloadsHost.Content == null) // downloads
+                {
+                    DownloadsHost.Content = Downloads.Create();
+                    InstalledHost.Content = Downloads.CreateInstalled();
+                    ComponentUpdatesHost.Content = Downloads.CreateUpdates();
+                    if (RtLayer.Supported)
+                    {
+                        RtSettingsHost.Content = RtLayer.CreateSettings();
+                        RtExpander.Visibility = Visibility.Visible;
+                    }
+                }
                 RefreshHotkeyButtonLabels();
                 HookPreview();
                 HookSmoothSliders();

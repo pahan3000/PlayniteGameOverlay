@@ -1217,6 +1217,16 @@
         </Expander.Header>
         <ContentControl x:Name="DownloadsHost" Focusable="False"/>
       </Expander>
+      <!-- GTX 16 ray tracing settings, GTX 16xx cards only -->
+      <Expander x:Name="RtExpander" IsExpanded="False" Margin="0,0,0,6" Visibility="Collapsed">
+        <Expander.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Win11OutlineIcon}" Data="M12,2 L14,10 L22,12 L14,14 L12,22 L10,14 L2,12 L10,10 Z"/>
+            <TextBlock Text="GTX 16 ray tracing" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Expander.Header>
+        <ContentControl x:Name="RtSettingsHost" Focusable="False"/>
+      </Expander>
       <!-- Buttons -->
       <Expander IsExpanded="False" Margin="0,0,0,6">
         <Expander.Header>
@@ -1533,7 +1543,7 @@
               <TextBlock Text="Version" VerticalAlignment="Center"/>
             </DockPanel>
           </Border>
-          <Border Style="{StaticResource SettingRowLast}">
+          <Border Style="{StaticResource SettingRow}">
             <DockPanel>
               <ComboBox DockPanel.Dock="Right" Width="180" VerticalAlignment="Center" SelectedValuePath="Tag" SelectedValue="{Binding UpdateCheckMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                 <ComboBoxItem Content="Check on launch" Tag="Start"/>
@@ -1545,7 +1555,18 @@
               <TextBlock Text="{x:Static local:UpdateChecker.AutoCheckLabel}" VerticalAlignment="Center"/>
             </DockPanel>
           </Border>
+          <ContentControl x:Name="ComponentUpdatesHost" Focusable="False"/>
         </StackPanel>
+      </Expander>
+      <!-- Installed components -->
+      <Expander IsExpanded="False" Margin="0,0,0,8">
+        <Expander.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource Win11OutlineIcon}" Data="M12,2 L21,7 L21,17 L12,22 L3,17 L3,7 Z M3,7 L12,12 L21,7 M12,12 L12,22"/>
+            <TextBlock Text="Installed components" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Expander.Header>
+        <ContentControl x:Name="InstalledHost" Focusable="False"/>
       </Expander>
     </StackPanel>
   </ScrollViewer>

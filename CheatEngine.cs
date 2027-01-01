@@ -52,13 +52,31 @@ namespace PlayniteGameOverlay
             finally { _downloading = false; }
         }
 
-        /// <summary>The installed version, or null when Cheat Engine is not installed.</summary>
+        /// <summary>The installed version (0.0 when it cannot be told), or null when Cheat Engine is not installed.</summary>
         public static Version Installed()
         {
             var exe = Find();
             if (exe == null) return null;
-            var info = FileVersionInfo.GetVersionInfo(exe);
+            // "Cheat Engine.exe" is only a starter with an old version number, so ask the folder and the real program.
+            var dir = Path.GetDirectoryName(exe);
+            var named = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(dir), @"\d+\.\d+");
+            if (named.Success) return new Version(named.Value);
+            var program = Path.Combine(dir, "cheatengine-x86_64.exe");
+            if (!File.Exists(program)) return new Version(0, 0);
+            var info = FileVersionInfo.GetVersionInfo(program);
             return new Version(info.FileMajorPart, info.FileMinorPart);
+        }
+
+        public static bool HasUpdate()
+        {
+            var installed = Installed();
+            return installed != null && installed.Major > 0 && installed < Latest;
+        }
+
+        public static bool IsComplete()
+        {
+            var exe = Find();
+            return exe != null && File.Exists(Path.Combine(Path.GetDirectoryName(exe), "cheatengine-x86_64.exe"));
         }
 
         /// <summary>Runs Cheat Engine's own uninstaller and waits for it.</summary>
