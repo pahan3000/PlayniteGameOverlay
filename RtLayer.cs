@@ -578,7 +578,8 @@ namespace PlayniteGameOverlay
                     Env("RESHADE_DISABLE_LOADING_CHECK", "1");
                     Env("RESHADE_DISABLE_GRAPHICS_HOOK", "1"); // Vulkan only
                 }
-                if (own.NoReShade) Env("DISABLE_VK_LAYER_reshade_1", "1");
+                // OptiScaler loads ReShade itself, so an installed global Vulkan ReShade must stay out.
+                if (own.NoReShade || optiReShade) Env("DISABLE_VK_LAYER_reshade_1", "1");
                 Env("GTX16_TRIANGLE", "1");
                 Env("GTX16_NO_OWN_SCENE", "1");
                 Env("GTX16_DRIVER_RT", "1");
@@ -651,6 +652,8 @@ namespace PlayniteGameOverlay
         private static string RealExe(Game game, string exe) =>
             exe != null && exe.IndexOf("\\Binaries\\", StringComparison.OrdinalIgnoreCase) >= 0 ? exe
                 : Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
+
+        private static bool optiReShade; // set by MakeRoom: OptiScaler loads ReShade for this game
 
         // Puts our files into the game folder, undoing an earlier time first. Returns the ReShade layer folder.
         private static string Place(Game game, string dir, string layer, bool useReShade)
@@ -741,13 +744,21 @@ namespace PlayniteGameOverlay
                 File.Delete(file + ".gtx16_ours");
             }
             var ini = Path.Combine(dir, "OptiScaler.ini");
+            var wasOff = ini + ".gtx16_reshade_on"; // holds the line from before we switched ReShade on
+            if (File.Exists(wasOff))
+            {
+                if (File.Exists(ini)) SetLoadLine(ini, File.ReadAllText(wasOff));
+                File.Delete(wasOff);
+            }
             if (!File.Exists(ini + ".gtx16_reshade_off")) return;
             if (File.Exists(ini)) SetLoadReShade(ini, true);
             File.Delete(ini + ".gtx16_reshade_off");
         }
 
-        private static void SetLoadReShade(string ini, bool on) => File.WriteAllLines(ini, File.ReadAllLines(ini)
-            .Select(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase) ? "LoadReshade=" + (on ? "true" : "false") : l).ToArray());
+        private static void SetLoadReShade(string ini, bool on) => SetLoadLine(ini, "LoadReshade=" + (on ? "true" : "false"));
+
+        private static void SetLoadLine(string ini, string line) => File.WriteAllLines(ini, File.ReadAllLines(ini)
+            .Select(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase) ? line : l).ToArray());
 
         private static string WhatIs(string file)
         {
@@ -775,9 +786,7 @@ namespace PlayniteGameOverlay
             bool opti = proxies.Any(n => WhatIs(Path.Combine(dir, n)) == "OptiScaler");
             var found = new[] { "ReShade64.dll", "dxgi.dll", "d3d12.dll", "d3d11.dll", "winmm.dll", "version.dll" }
                 .Select(n => Path.Combine(dir, n)).Where(f => WhatIs(f) == "ReShade").ToList();
-            string layer = useReShade && found.Count > 0 ? ReShadeLayer(found[0]) : null;
-            if (useReShade && found.Count == 0 && File.Exists(Path.Combine(dir, "ReShade.ini")))
-                Note("ReShade is off: its .dll was not found in the game folder. Add it again with ReShade Manager.");
+            optiReShade = false;
             // A ReShade loaded under another name would block the layer. dxgi and d3d12 are replaced anyway.
             foreach (var file in found.Where(f => !Dlls.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
                 && !f.EndsWith("ReShade64.dll", StringComparison.OrdinalIgnoreCase)))
@@ -794,14 +803,45 @@ namespace PlayniteGameOverlay
                 AddFile(file, free);
                 opti = true;
             }
-            // OptiScaler must not load a second ReShade.
             var ini = Path.Combine(dir, "OptiScaler.ini");
-            if (opti && File.Exists(ini) && File.ReadAllLines(ini).Any(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=\s*true", RegexOptions.IgnoreCase)))
+            var load = opti && File.Exists(ini)
+                ? File.ReadAllLines(ini).FirstOrDefault(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase)) : null;
+            bool loads = load != null && Regex.IsMatch(load, @"=\s*true", RegexOptions.IgnoreCase);
+            if (useReShade && load != null)
+            {
+                // With OptiScaler, ReShade works when OptiScaler loads it (as ReShade64.dll).
+                var dll = Path.Combine(dir, "ReShade64.dll");
+                var other = Path.Combine(dir, "d3d12-ReShade64.dll");
+                optiReShade = File.Exists(dll) || File.Exists(other);
+                if (!optiReShade)
+                {
+                    // Under another name, or switched off in OptiScaler Manager: load a copy.
+                    var source = found.Select(f => File.Exists(f) ? f : f + ".gtx16_backup")
+                        .Concat(new[] { dll + ".disabled" }).FirstOrDefault(File.Exists);
+                    if (source != null) { AddFile(source, dll); optiReShade = true; }
+                }
+                if (optiReShade)
+                {
+                    if (!loads)
+                    {
+                        File.WriteAllText(ini + ".gtx16_reshade_on", load);
+                        SetLoadReShade(ini, true);
+                    }
+                    return null; // no second ReShade as a Vulkan layer
+                }
+            }
+            // Otherwise OptiScaler must not load a second ReShade.
+            if (loads)
             {
                 File.WriteAllText(ini + ".gtx16_reshade_off", "set by Playnite Overlay");
                 SetLoadReShade(ini, false);
             }
-            return layer;
+            if (!useReShade) return null;
+            var have = found.Select(f => File.Exists(f) ? f : f + ".gtx16_backup").FirstOrDefault(File.Exists);
+            if (have != null) return ReShadeLayer(have);
+            if (File.Exists(Path.Combine(dir, "ReShade.ini")))
+                Note("ReShade is off: its .dll was not found in the game folder. Add it again with ReShade Manager.");
+            return null;
         }
 
         // A copy of the game's own ReShade with the description file Vulkan needs.
