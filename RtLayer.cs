@@ -616,6 +616,24 @@ namespace PlayniteGameOverlay
                     }
                     Save();
                 }
+                // What this start really used, to compare with run_game.bat.
+                if (save)
+                {
+                    var dll = Path.Combine(layer, "gtx16_layer.dll");
+                    var report = new List<string>
+                    {
+                        "game exe: " + real,
+                        "exe from Playnite: " + exe,
+                        "layer folder: " + layer,
+                        "layer dll: " + (File.Exists(dll) ? File.GetLastWriteTime(dll).ToString() : "MISSING"),
+                        "administrator: " + new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator),
+                    };
+                    report.AddRange(Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                        .Select(v => v.Key + "=" + v.Value)
+                        .Where(v => Regex.IsMatch(v, "^(VK_|GTX16_|DXVK|VKD3D|DISABLE_|ENABLE_|RESHADE)", RegexOptions.IgnoreCase))
+                        .OrderBy(v => v));
+                    File.WriteAllLines(Path.Combine(logs, "overlay_start.txt"), report);
+                }
                 active = game.Id;
             }
             catch (Exception ex)
