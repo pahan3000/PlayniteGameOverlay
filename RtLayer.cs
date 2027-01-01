@@ -25,6 +25,8 @@ namespace PlayniteGameOverlay
     {
         private const string Releases = "https://api.github.com/repos/pahan3000/gtx16-rt-layer/releases?per_page=20";
         private const string LayerKey = @"SOFTWARE\Khronos\Vulkan\ExplicitLayers";
+        // Playnite is 32-bit: without this Windows puts the entry where 64-bit games never look.
+        private static RegistryKey Machine() => RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         private static readonly string[] Dlls = { "d3d12.dll", "d3d12core.dll", "dxgi.dll" };
         private static IPlayniteAPI api;
         private static string root;
@@ -609,7 +611,8 @@ namespace PlayniteGameOverlay
                 {
                     state.RegValue = Path.Combine(layer, "gtx16_layer.json"); // Vulkan ignores the path variable for admins
                     state.ReShadeRegValue = reshade == null ? null : Path.Combine(reshade, "ReShade64.json");
-                    using (var key = Registry.LocalMachine.CreateSubKey(LayerKey))
+                    using (var root64 = Machine())
+                    using (var key = root64.CreateSubKey(LayerKey))
                     {
                         key.SetValue(state.RegValue, 0, RegistryValueKind.DWord);
                         if (state.ReShadeRegValue != null) key.SetValue(state.ReShadeRegValue, 0, RegistryValueKind.DWord);
@@ -848,7 +851,8 @@ namespace PlayniteGameOverlay
                 {
                     try
                     {
-                        using (var key = Registry.LocalMachine.OpenSubKey(LayerKey, true))
+                        using (var root64 = Machine())
+                        using (var key = root64.OpenSubKey(LayerKey, true))
                         {
                             key?.DeleteValue(state.RegValue, false);
                             if (state.ReShadeRegValue != null) key?.DeleteValue(state.ReShadeRegValue, false);
