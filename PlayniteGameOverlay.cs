@@ -3808,7 +3808,7 @@ namespace PlayniteGameOverlay
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
             VramBudget.Sync(Settings, args?.Game); // vram-budget
-            if (args?.Game != null) RtLayer.GameStarting(args.Game, ResolveGameExecutable(args.Game, args.SourceAction) ?? RtLaunchExe(args.Game)); // rt-layer
+            if (args?.Game != null) RtLayer.GameStarting(args.Game, ResolveGameExecutable(args.Game, args.SourceAction) ?? RtLaunchExe(args.Game), Settings.VramBudgetEnabled ? Settings.VramLimitFor(args.Game.Id) : 0); // rt-layer
             RecompOverlayAchievements.GameStarting(args?.Game, playniteAPI); // recomp-host
             // Cover the interval before Playnite sets IsLaunching/IsRunning.
             _linkLaunchGuards[args?.Game?.Id ?? Guid.Empty] = DateTime.UtcNow.AddSeconds(30).Ticks;

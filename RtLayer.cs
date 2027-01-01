@@ -570,7 +570,7 @@ namespace PlayniteGameOverlay
 
         private static void Note(string text) => api.Notifications.Add(new NotificationMessage("rtlayer", "GTX 16 ray tracing: " + text, NotificationType.Info));
 
-        public static void GameStarting(Game game, string exe)
+        public static void GameStarting(Game game, string exe, int vramMb)
         {
             if (game == null || root == null || !state.Games.Contains(game.Id)) return;
             try
@@ -621,7 +621,9 @@ namespace PlayniteGameOverlay
                 }
                 Env("GTX16_CRUMBS", track ? "1" : "0");
                 if (track) Env("VKD3D_CONFIG", "fault");
-                Env("DXVK_CONFIG", "dxgi.hideNvidiaGpu = False");
+                // The overlay's VRAM limit: DXVK reports the smaller card, our layer the smaller live budget.
+                if (vramMb > 0) Env("GTX16_VRAM_MB", vramMb.ToString());
+                Env("DXVK_CONFIG", "dxgi.hideNvidiaGpu = False" + (vramMb > 0 ? "; dxgi.maxDeviceMemory = " + vramMb : ""));
                 if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 {
                     state.RegValue = Path.Combine(layer, "gtx16_layer.json"); // Vulkan ignores the path variable for admins

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing: the VRAM limit now works with it (needs the updated RT layer)
 - GTX 16 ray tracing: Suspend only minimizes the game, freezing it could crash it
 - GTX 16 ray tracing: the files stay in the game folder while the switch is on
 - GTX 16 ray tracing: ReShade now works with it (loaded as a Vulkan layer)
