@@ -64,7 +64,7 @@ namespace PlayniteGameOverlay
                 s.VramAutoMb = new Dictionary<string, int>(s.VramAutoMb) { [game.Id.ToString()] = next };
                 save();
             }));
-            Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, auto ? limit : 0, learned, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, s.VramAllowEac, auto ? limit : 0, learned, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         public static void OpenFolder()
@@ -194,7 +194,7 @@ namespace PlayniteGameOverlay
             return false;
         }
 
-        private static void Run(Game game, int pid, Func<Game, int?, Process> finder, string label, bool guard, bool log, int autoLimit, Action<int> learned, CancellationToken token)
+        private static void Run(Game game, int pid, Func<Game, int?, Process> finder, string label, bool guard, bool log, bool allowEac, int autoLimit, Action<int> learned, CancellationToken token)
         {
             var adapters = new List<uint>();
             uint adapter = 0;
@@ -218,8 +218,7 @@ namespace PlayniteGameOverlay
             };
             try
             {
-                var root = game.InstallDirectory;
-                if (!string.IsNullOrEmpty(root) && (Directory.Exists(Path.Combine(root, "EasyAntiCheat")) || Directory.Exists(Path.Combine(root, "BattlEye"))))
+                if (VramBudget.AntiCheatBlocks(allowEac, game.InstallDirectory))
                 {
                     Breadcrumb.Write("VRAM guard/log skipped (anti-cheat): " + game.Name);
                     return;

@@ -20,6 +20,9 @@ namespace PlayniteGameOverlay
         private bool _vramLog, _vramLogBackup; // vram-log
         private bool _vramGuard, _vramGuardBackup; // vram-guard
         private bool _vramAutoAll, _vramAutoAllBackup; // vram-auto
+        private bool _vramEac, _vramEacBackup; // vram-eac
+        /// <summary>The VRAM fix also applies to Easy Anti-Cheat games. Off unless the user asks.</summary>
+        public bool VramAllowEac { get => _vramEac; set => SetValue(ref _vramEac, value); }
         /// <summary>The global amount is Auto.</summary>
         public bool VramGlobalAuto { get => _vramAutoAll; set => SetValue(ref _vramAutoAll, value); }
         public bool VramIsAuto(Guid id) { int mb; return VramBudgetGames.TryGetValue(id.ToString(), out mb) && (mb < 0 || (mb == 0 && VramGlobalAuto)); }
@@ -66,10 +69,11 @@ namespace PlayniteGameOverlay
             VramGuardGames = new Dictionary<string, bool>(s.VramGuardGames);
             VramLogGames = new Dictionary<string, bool>(s.VramLogGames);
             VramAutoMb = new Dictionary<string, int>(s.VramAutoMb); // vram-auto
+            VramAllowEac = s.VramAllowEac; // vram-eac
         }
 
-        private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; _vramAutoAllBackup = VramGlobalAuto; }
-        private void VramBudget_Restore() { VramBudgetEnabled = _vramOnBackup; VramBudgetMb = _vramMbBackup; VramLogEnabled = _vramLogBackup; VramGuardEnabled = _vramGuardBackup; VramGlobalAuto = _vramAutoAllBackup; }
+        private void VramBudget_Backup() { _vramOnBackup = VramBudgetEnabled; _vramMbBackup = VramBudgetMb; _vramLogBackup = VramLogEnabled; _vramGuardBackup = VramGuardEnabled; _vramAutoAllBackup = VramGlobalAuto; _vramEacBackup = VramAllowEac; }
+        private void VramBudget_Restore() { VramBudgetEnabled = _vramOnBackup; VramBudgetMb = _vramMbBackup; VramLogEnabled = _vramLogBackup; VramGuardEnabled = _vramGuardBackup; VramGlobalAuto = _vramAutoAllBackup; VramAllowEac = _vramEacBackup; }
     }
 
     public static class VramBudget
@@ -78,6 +82,13 @@ namespace PlayniteGameOverlay
         private const string ConfTag = "# vram-budget-override";
         private static readonly string[] Names = { "dxgi.dll", "version.dll", "winmm.dll", "winhttp.dll", "vramfix.asi", "vramfix.addon64" };
         private static readonly string[] ProxyNames = { "dxgi.dll", "version.dll", "winmm.dll", "winhttp.dll" };
+
+        /// <summary>BattlEye is always left alone; Easy Anti-Cheat only when the user has not allowed it.</summary>
+        public static bool AntiCheatBlocks(bool allowEac, params string[] dirs)
+        {
+            Func<string, bool> has = name => dirs.Any(d => !string.IsNullOrEmpty(d) && Directory.Exists(Path.Combine(d, name)));
+            return has("BattlEye") || (!allowEac && (has("EasyAntiCheat") || has("EasyAntiCheat_EOS")));
+        }
 
         private static bool Contains(string file, string text)
         {
@@ -215,8 +226,8 @@ namespace PlayniteGameOverlay
                 mb = s.VramLimitFor(game.Id);
 
                 var root = string.IsNullOrEmpty(game.InstallDirectory) ? dir : game.InstallDirectory;
-                if (new[] { root, dir }.Any(r => Directory.Exists(Path.Combine(r, "EasyAntiCheat")) || Directory.Exists(Path.Combine(r, "BattlEye"))))
-                    return "Not installed: this game has anti-cheat.";
+                if (AntiCheatBlocks(s.VramAllowEac, root, dir))
+                    return "Not installed: this game has anti-cheat (Settings > Advanced can allow Easy Anti-Cheat).";
 
                 // the RT layer brings its own DXVK and gets the limit when the game starts
                 if (RtLayer.WillUse(game)) return "Set " + mb + " MB" + auto + " through GTX 16 ray tracing.";

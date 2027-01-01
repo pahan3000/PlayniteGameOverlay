@@ -1425,19 +1425,21 @@
                 <ComboBox x:Name="VramPresetBox" DockPanel.Dock="Right" Width="200" Margin="0,0,8,0" VerticalAlignment="Center" SelectionChanged="VramPreset_Changed"/>
                 <TextBlock Text="VRAM reported to games (MB)" VerticalAlignment="Center" TextWrapping="Wrap"/>
               </DockPanel>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Makes a game believe the NVIDIA card has less VRAM. Only games switched on in their own settings window (VRAM section) are changed. Start with Mild and compare with the log; if nothing improves, leave it off. 64-bit games only. Works next to OptiScaler, ReShade (add-on build when it is dxgi.dll) and DXVK. Never use it with anti-cheat."/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Makes a game believe the NVIDIA card has less VRAM. Only games switched on in their own settings window (VRAM section) are changed. Start with Mild and compare with the log; if nothing improves, leave it off. 64-bit games only. Works next to OptiScaler, ReShade (add-on build when it is dxgi.dll) and DXVK."/>
+              <CheckBox Content="Allow in Easy Anti-Cheat games" IsChecked="{Binding VramAllowEac}" Margin="0,8,0,0"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Applies the VRAM override, guard and log to EAC games too, from their next launch. Risk: the game may refuse to start, or your account may be banned, especially online. BattlEye games are always skipped."/>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource SettingRow}">
             <StackPanel>
               <CheckBox Content="VRAM guard" IsChecked="{Binding VramGuardEnabled}" Margin="0"/>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Asks Windows to reserve video memory for the running game, so it is less likely to be pushed out by other apps. Works with any GPU vendor and injects nothing. It cannot add memory or help a game that is too big for the card by itself. Games with anti-cheat are skipped."/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Asks Windows to reserve video memory for the running game, so it is less likely to be pushed out by other apps. Works with any GPU vendor and injects nothing. It cannot add memory or help a game that is too big for the card by itself. Games with anti-cheat are skipped (see the Easy Anti-Cheat switch above)."/>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource SettingRow}">
             <StackPanel>
               <CheckBox Content="Log VRAM while games run" IsChecked="{Binding VramLogEnabled}" Margin="0"/>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Writes one CSV per session: the game's VRAM budget, VRAM used, system RAM used by the GPU and reserved VRAM, once a second. It works with the guard and the override on or off, on any GPU. Games with anti-cheat are skipped."/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Writes one CSV per session: the game's VRAM budget, VRAM used, system RAM used by the GPU and reserved VRAM, once a second. It works with the guard and the override on or off, on any GPU. Games with anti-cheat are skipped (see the Easy Anti-Cheat switch above)."/>
               <Button Content="Open log folder" Padding="10,4" Margin="0,8,0,0" HorizontalAlignment="Left" Click="VramLogFolder_Click"/>
             </StackPanel>
           </Border>
