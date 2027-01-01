@@ -64,7 +64,7 @@ namespace PlayniteGameOverlay
                 s.VramAutoMb = new Dictionary<string, int>(s.VramAutoMb) { [game.Id.ToString()] = next };
                 save();
             }));
-            Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, s.VramAllowEac, auto ? limit : 0, learned, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Task.Factory.StartNew(() => Run(game, pid, finder, label, guard, log, s.VramEacFor(game.Id), auto ? limit : 0, learned, token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         public static void OpenFolder()
