@@ -590,6 +590,7 @@ Alt+Num 7|FOV|100";
                             fill(null);
                         });
                     }
+                    add(CheatEngine.ButtonText, b => CheatEngine.ShowOrInstall());
                     stack.Children.Add(buttons);
 
                     var cheats = List(game, title);
@@ -639,7 +640,7 @@ Alt+Num 7|FOV|100";
                     }
                 };
                 fill(null);
-                panel.Children.Add(makeSection("Trainer", "TrainerIconGeometry", makeRow(stack)));
+                panel.Children.Add(makeSection("Cheats", "TrainerIconGeometry", makeRow(stack)));
             }
             catch (Exception ex) { try { Breadcrumb.Write("Trainer section failed: " + ex.Message); } catch { } }
         }
@@ -820,7 +821,7 @@ Alt+Num 7|FOV|100";
                     icon.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding("Foreground") { Source = _trainerButton });
                     var label = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
                     label.Children.Add(icon);
-                    label.Children.Add(new TextBlock { Text = "Trainer", VerticalAlignment = VerticalAlignment.Center });
+                    label.Children.Add(new TextBlock { Text = "Cheats", VerticalAlignment = VerticalAlignment.Center });
                     _trainerButton.Content = label;
                     _trainerButton.Margin = new Thickness(0, 0, 0, 20);
                     _trainerButton.Click += (s, e) => OpenTrainerPanel();
@@ -957,6 +958,7 @@ Alt+Num 7|FOV|100";
                     b.Content = "Start with game: " + (auto ? "On" : "Off");
                 });
             }
+            AddTrainerAction(CheatEngine.ButtonText, b => { Hide(); CheatEngine.ShowOrInstall(); });
             if (!busy)
             {
                 AddTrainerAction(info == null ? "Download from FLiNG" : "Update from FLiNG", b =>

@@ -1,0 +1,33 @@
+name: Release
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, publish nightly, and stable for a new version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./pack.ps1 -NoPause
+          if ($LASTEXITCODE -ne 0) { throw "Build failed." }
+          $pext = (Get-ChildItem release/*.pext | Select-Object -First 1).FullName
+          if (-not $pext) { throw "No .pext was built." }
+          gh release delete nightly --yes --cleanup-tag *> $null
+          gh release create nightly $pext --prerelease --title "Nightly" --notes "Newest code, untested." --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "Nightly release failed." }
+          $version = (Select-String -Path extension.yaml -Pattern '^Version:\s*(\S+)').Matches[0].Groups[1].Value
+          gh release view $version *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $version $pext --title "Playnite Overlay 3000 $version" --notes-file CHANGELOG.md --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Stable release failed." }
+          }
+          exit 0

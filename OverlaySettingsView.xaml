@@ -1490,14 +1490,16 @@
         <Expander.Header>
           <StackPanel Orientation="Horizontal">
             <Path Style="{StaticResource Win11OutlineIcon}" Data="M13,2 L4,14 L11,14 L10,22 L20,9 L13,9 Z"/>
-            <TextBlock Text="Trainer" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
+            <TextBlock Text="Cheats" FontWeight="Normal" FontSize="{DynamicResource FontSizeLarge}" VerticalAlignment="Center"/>
           </StackPanel>
         </Expander.Header>
         <StackPanel Margin="0">
           <Border Style="{StaticResource SettingRow}">
             <StackPanel>
-              <CheckBox Content="Trainer button in the overlay" IsChecked="{Binding ShowTrainerButton}" Margin="0"/>
-              <TextBlock Style="{StaticResource SettingNote}" Text="Start a game and open the overlay: the Trainer button is above Exit Game. Download, start and remove the game's FLiNG trainer there. Off also stops trainers from starting with games."/>
+              <CheckBox Content="Cheats button in the overlay" IsChecked="{Binding ShowTrainerButton}" Margin="0"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Start a game and open the overlay: the Cheats button is above Exit Game. Download, start and remove the game's FLiNG trainer there. Off also stops trainers from starting with games."/>
+              <Button Content="Show or install Cheat Engine" HorizontalAlignment="Left" Margin="0,8,0,0" Click="CheatEngineButton_Click"/>
+              <TextBlock Style="{StaticResource SettingNote}" Text="Use it in single player only. If the installer offers other programs, decline them."/>
             </StackPanel>
           </Border>
         </StackPanel>
@@ -1525,6 +1527,13 @@
               </StackPanel>
               <TextBlock x:Name="UpdateStatusText" Style="{StaticResource SettingNote}" Margin="0,8,0,0" Visibility="Collapsed"/>
             </StackPanel>
+          </Border>
+          <Border Style="{StaticResource SettingRow}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Content="Download and install" Margin="8,0,0,0" Click="InstallVersionButton_Click"/>
+              <ComboBox x:Name="VersionBox" DockPanel.Dock="Right" Width="180" VerticalAlignment="Center" Loaded="VersionBox_Loaded"/>
+              <TextBlock Text="Version" VerticalAlignment="Center"/>
+            </DockPanel>
           </Border>
           <Border Style="{StaticResource SettingRowLast}">
             <DockPanel>

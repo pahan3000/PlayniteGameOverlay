@@ -174,9 +174,6 @@ try {
         if (-not (Test-Path $to)) { throw "Cannot package runtime assembly: $dll" }
     }
 
-    if (-not (Test-Path $Toolbox)) {
-        throw "Playnite Toolbox.exe was not found at '$Toolbox'."
-    }
 
     New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
@@ -186,11 +183,17 @@ try {
     $PackStart = Get-Date
     $PackSourceArg = $PackSource.TrimEnd('\')
     $ReleaseDirArg = $ReleaseDir.TrimEnd('\')
-    & $Toolbox pack "$PackSourceArg" "$ReleaseDirArg"
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Playnite Toolbox pack failed with exit code $LASTEXITCODE."
+    if (Test-Path $Toolbox) {
+        & $Toolbox pack "$PackSourceArg" "$ReleaseDirArg"
+        if ($LASTEXITCODE -ne 0) { throw "Playnite Toolbox pack failed with exit code $LASTEXITCODE." }
     }
+    elseif ($env:GITHUB_ACTIONS) {
+        # No Playnite on the build server. A .pext is a zip of the extension folder.
+        Remove-Item (Join-Path $PackSource "Playnite.SDK.dll"), (Join-Path $PackSource "*.pdb") -Force -ErrorAction SilentlyContinue
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($PackSourceArg, (Join-Path $ReleaseDirArg "PlayniteOverlay3000.pext"))
+    }
+    else { throw "Playnite Toolbox.exe was not found at '$Toolbox'." }
 
     # Validate the final packaged installer, not just the intermediate bin folder.
     Add-Type -AssemblyName System.IO.Compression

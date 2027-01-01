@@ -297,6 +297,8 @@
     <Compile Include="VramBudget.cs" />
     <Compile Include="VramLog.cs" />
     <Compile Include="Trainer.cs" />
+    <Compile Include="CheatEngine.cs" />
+    <Compile Include="UpdatePicker.cs" />
     <Compile Include="TrainerQuiet.cs" />
     <Compile Include="GpuInfo.cs" />
     <EmbeddedResource Include="native\vramfix\vramfix.dll"><LogicalName>vramfix.dll</LogicalName></EmbeddedResource>
