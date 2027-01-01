@@ -53,7 +53,6 @@ namespace PlayniteGameOverlay
         }
         public class GameOptions
         {
-            public bool NoReShade { get; set; }
             public bool? Logs { get; set; }           // null: as in Global settings
             public bool? CrashTracking { get; set; }
         }
@@ -440,8 +439,6 @@ namespace PlayniteGameOverlay
             };
             toggle.Unchecked += (s, e) => { state.Games.RemoveAll(id => games.Any(g => g.Id == id)); Save(); Sweep(); Changed?.Invoke(games); };
 
-            var reshade = option("ReShade", "Add it to the game with ReShade Manager first.", games.All(g => !OptionsOf(g.Id).NoReShade));
-            reshade.Click += (s, e) => { change(o => o.NoReShade = reshade.IsChecked != true); Apply(games); };
             var keep = option("Save logs", "Keeps the logs of the last run, also ReShade.log.", games.All(g => OptionsOf(g.Id).Logs ?? state.Logs));
             keep.Click += (s, e) => change(o => o.Logs = keep.IsChecked == true);
             var crash = option("Crash tracking", "Slower. Also saves logs.", games.All(g => OptionsOf(g.Id).CrashTracking ?? state.CrashTracking));
@@ -568,18 +565,10 @@ namespace PlayniteGameOverlay
                 var own = OptionsOf(game.Id);
                 bool track = own.CrashTracking ?? state.CrashTracking;
                 bool save = track || (own.Logs ?? state.Logs);
-                var reshade = Place(game, dir, layer, !own.NoReShade);
+                Place(game, dir, layer);
                 state.GameDir = dir;
-                // ReShade goes in as a Vulkan layer, above ours, so it needs no file name in the game folder.
-                Env("VK_ADD_LAYER_PATH", reshade == null ? layer : layer + ";" + reshade);
-                Env("VK_INSTANCE_LAYERS", reshade == null ? "VK_LAYER_GTX16_rt" : "VK_LAYER_reshade;VK_LAYER_GTX16_rt");
-                if (reshade != null)
-                {
-                    Env("RESHADE_DISABLE_LOADING_CHECK", "1");
-                    Env("RESHADE_DISABLE_GRAPHICS_HOOK", "1"); // Vulkan only
-                }
-                // OptiScaler loads ReShade itself, so an installed global Vulkan ReShade must stay out.
-                if (own.NoReShade || optiReShade) Env("DISABLE_VK_LAYER_reshade_1", "1");
+                Env("VK_ADD_LAYER_PATH", layer);
+                Env("VK_INSTANCE_LAYERS", "VK_LAYER_GTX16_rt");
                 Env("GTX16_TRIANGLE", "1");
                 Env("GTX16_NO_OWN_SCENE", "1");
                 Env("GTX16_DRIVER_RT", "1");
@@ -613,12 +602,10 @@ namespace PlayniteGameOverlay
                 if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 {
                     state.RegValue = Path.Combine(layer, "gtx16_layer.json"); // Vulkan ignores the path variable for admins
-                    state.ReShadeRegValue = reshade == null ? null : Path.Combine(reshade, "ReShade64.json");
                     using (var root64 = Machine())
                     using (var key = root64.CreateSubKey(LayerKey))
                     {
                         key.SetValue(state.RegValue, 0, RegistryValueKind.DWord);
-                        if (state.ReShadeRegValue != null) key.SetValue(state.ReShadeRegValue, 0, RegistryValueKind.DWord);
                     }
                     Save();
                 }
@@ -636,7 +623,7 @@ namespace PlayniteGameOverlay
                     };
                     report.AddRange(Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
                         .Select(v => v.Key + "=" + v.Value)
-                        .Where(v => Regex.IsMatch(v, "^(VK_|GTX16_|DXVK|VKD3D|DISABLE_|ENABLE_|RESHADE)", RegexOptions.IgnoreCase))
+                        .Where(v => Regex.IsMatch(v, "^(VK_|GTX16_|DXVK|VKD3D|DISABLE_|ENABLE_)", RegexOptions.IgnoreCase))
                         .OrderBy(v => v));
                     File.WriteAllLines(Path.Combine(logs, "overlay_start.txt"), report);
                 }
@@ -655,10 +642,8 @@ namespace PlayniteGameOverlay
             exe != null && exe.IndexOf("\\Binaries\\", StringComparison.OrdinalIgnoreCase) >= 0 ? exe
                 : Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
 
-        private static bool optiReShade; // set by MakeRoom: OptiScaler loads ReShade for this game
-
-        // Puts our files into the game folder, undoing an earlier time first. Returns the ReShade layer folder.
-        private static string Place(Game game, string dir, string layer, bool useReShade)
+        // Puts our files into the game folder, undoing an earlier time first.
+        private static void Place(Game game, string dir, string layer)
         {
             var key = game.Id.ToString();
             if (state.Placed.TryGetValue(key, out var old) && old != dir) Unplace(old);
@@ -668,7 +653,7 @@ namespace PlayniteGameOverlay
             Save();
             try
             {
-                var reshade = MakeRoom(dir, useReShade); // ReShade or OptiScaler may be using our file names
+                MakeRoom(dir); // ReShade or OptiScaler may be using our file names
                 foreach (var name in Dlls)
                 {
                     var file = Path.Combine(dir, name);
@@ -677,7 +662,6 @@ namespace PlayniteGameOverlay
                     File.Copy(Path.Combine(layer, "dx12", name), file);
                     Mark(file);
                 }
-                return reshade;
             }
             catch
             {
@@ -698,7 +682,7 @@ namespace PlayniteGameOverlay
                     var layer = LayerDir();
                     var real = RealExe(game, null);
                     if (layer == null || real == null || Find(game, "BattlEye|^BEService").Any()) continue;
-                    Place(game, Path.GetDirectoryName(real), layer, !OptionsOf(game.Id).NoReShade);
+                    Place(game, Path.GetDirectoryName(real), layer);
                 }
                 catch (Exception ex) { Note("files not added for " + game.Name + " (is it running?): " + ex.Message); }
             }
@@ -779,20 +763,17 @@ namespace PlayniteGameOverlay
             Mark(file);
         }
 
-        // OptiScaler also works as winmm.dll or version.dll, and it can load ReShade as ReShade64.dll.
-        // Only copies are made here; Unplace() puts everything back.
-        // Returns the folder with the ReShade Vulkan layer, or null when ReShade is not used.
-        private static string MakeRoom(string dir, bool useReShade)
+        // OptiScaler also works as winmm.dll or version.dll.
+        // Only copies and renames are made here; Unplace() puts everything back.
+        private static void MakeRoom(string dir)
         {
             var proxies = new[] { "winmm.dll", "version.dll", "dbghelp.dll", "wininet.dll" };
             bool opti = proxies.Any(n => WhatIs(Path.Combine(dir, n)) == "OptiScaler");
-            var found = new[] { "ReShade64.dll", "dxgi.dll", "d3d12.dll", "d3d11.dll", "winmm.dll", "version.dll" }
-                .Select(n => Path.Combine(dir, n)).Where(f => WhatIs(f) == "ReShade").ToList();
-            optiReShade = false;
-            // A ReShade loaded under another name would block the layer. dxgi and d3d12 are replaced anyway.
-            foreach (var file in found.Where(f => !Dlls.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
-                && !f.EndsWith("ReShade64.dll", StringComparison.OrdinalIgnoreCase)))
+            // A ReShade loaded under one of these names would block the layer. dxgi and d3d12 are replaced anyway.
+            foreach (var name in new[] { "d3d11.dll", "winmm.dll", "version.dll" })
             {
+                var file = Path.Combine(dir, name);
+                if (WhatIs(file) != "ReShade") continue;
                 File.Move(file, file + ".gtx16_backup");
                 Mark(file);
             }
@@ -805,59 +786,6 @@ namespace PlayniteGameOverlay
                 AddFile(file, free);
                 opti = true;
             }
-            var ini = Path.Combine(dir, "OptiScaler.ini");
-            var load = opti && File.Exists(ini)
-                ? File.ReadAllLines(ini).FirstOrDefault(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase)) : null;
-            bool loads = load != null && Regex.IsMatch(load, @"=\s*true", RegexOptions.IgnoreCase);
-            if (useReShade && load != null)
-            {
-                // With OptiScaler, ReShade works when OptiScaler loads it (as ReShade64.dll).
-                var dll = Path.Combine(dir, "ReShade64.dll");
-                var other = Path.Combine(dir, "d3d12-ReShade64.dll");
-                optiReShade = File.Exists(dll) || File.Exists(other);
-                if (!optiReShade)
-                {
-                    // Under another name, or switched off in OptiScaler Manager: load a copy.
-                    var source = found.Select(f => File.Exists(f) ? f : f + ".gtx16_backup")
-                        .Concat(new[] { dll + ".disabled" }).FirstOrDefault(File.Exists);
-                    if (source != null) { AddFile(source, dll); optiReShade = true; }
-                }
-                if (optiReShade)
-                {
-                    if (!loads)
-                    {
-                        File.WriteAllText(ini + ".gtx16_reshade_on", load);
-                        SetLoadReShade(ini, true);
-                    }
-                    return null; // no second ReShade as a Vulkan layer
-                }
-            }
-            // Otherwise OptiScaler must not load a second ReShade.
-            if (loads)
-            {
-                File.WriteAllText(ini + ".gtx16_reshade_off", "set by Playnite Overlay");
-                SetLoadReShade(ini, false);
-            }
-            if (!useReShade) return null;
-            var have = found.Select(f => File.Exists(f) ? f : f + ".gtx16_backup").FirstOrDefault(File.Exists);
-            if (have != null) return ReShadeLayer(have);
-            if (File.Exists(Path.Combine(dir, "ReShade.ini")))
-                Note("ReShade is off: its .dll was not found in the game folder. Add it again with ReShade Manager.");
-            return null;
-        }
-
-        // A copy of the game's own ReShade with the description file Vulkan needs.
-        private static string ReShadeLayer(string dll)
-        {
-            var dir = Path.Combine(root, "reshade");
-            Directory.CreateDirectory(dir);
-            File.Copy(dll, Path.Combine(dir, "ReShade64.dll"), true);
-            File.WriteAllText(Path.Combine(dir, "ReShade64.json"),
-                "{\"file_format_version\":\"1.0.0\",\"layer\":{\"name\":\"VK_LAYER_reshade\",\"type\":\"GLOBAL\"," +
-                "\"library_path\":\".\\\\ReShade64.dll\",\"api_version\":\"1.3.268\",\"implementation_version\":\"1\"," +
-                "\"description\":\"ReShade\",\"device_extensions\":[{\"name\":\"VK_EXT_tooling_info\",\"spec_version\":\"1\"," +
-                "\"entrypoints\":[\"vkGetPhysicalDeviceToolPropertiesEXT\"]}]}}");
-            return dir;
         }
 
         public static void GameStopped(Game game)

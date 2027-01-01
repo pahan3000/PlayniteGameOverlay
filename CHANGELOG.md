@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing no longer manages ReShade (that is ReShade Manager's job): its ReShade switch is gone
 - VRAM fix: new switch to allow it in Easy Anti-Cheat games (off by default), also per game
 - GTX 16 ray tracing: now loads when Playnite runs as administrator
 - GTX 16 ray tracing: Easy Anti-Cheat games keep the files while the switch is on, like other games
