@@ -1255,6 +1255,9 @@ namespace PlayniteGameOverlay
             if (IsProtectedProcess(processId))
                 return; // never park Playnite / system processes
 
+            // A game on the GTX 16 layer crashes when frozen: Suspend only minimizes it.
+            if (RtLayer.Running) freezeProcess = false;
+
             // Serialize park/unpark — multiple hotkey presses used to stack suspends
             // and leave IsParked out of sync (Playnite Not Responding).
             if (Interlocked.CompareExchange(ref _parkBusy, 1, 0) != 0)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing: Suspend only minimizes the game, freezing it could crash it
+- GTX 16 ray tracing: the files stay in the game folder while the switch is on
 - GTX 16 ray tracing: ReShade now works with it (loaded as a Vulkan layer)
 - GTX 16 ray tracing: per-game settings for ReShade, logs and crash tracking
 - GTX 16 ray tracing: build from and use your own source folder

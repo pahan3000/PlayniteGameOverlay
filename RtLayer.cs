@@ -40,7 +40,8 @@ namespace PlayniteGameOverlay
             public bool Logs { get; set; }
             public bool Local { get; set; }  // use the own build
             public bool CrashTracking { get; set; }
-            public string GameDir { get; set; }   // where our DLLs are now
+            public string GameDir { get; set; }   // game folder of the running game
+            public Dictionary<string, string> Placed { get; set; } = new Dictionary<string, string>(); // files that stay
             public string RegValue { get; set; }  // registry entry to remove again
             public string ReShadeRegValue { get; set; }
             public string Source { get; set; }    // own source folder
@@ -60,6 +61,7 @@ namespace PlayniteGameOverlay
         public static Action<List<Game>> Changed;  // a toggle was switched: the Play button must follow
         public static bool IsOn(Guid game) => state.Games.Contains(game);
         public static bool Any => state.Games.Count > 0;
+        public static bool Running => active != Guid.Empty; // a game with the layer is running
 
         private static string StateFile => Path.Combine(root, "state.json");
         private static void Save() => File.WriteAllText(StateFile, Serialization.ToJson(state));
@@ -82,6 +84,7 @@ namespace PlayniteGameOverlay
                 Directory.CreateDirectory(root);
                 if (File.Exists(StateFile)) state = Serialization.FromJson<State>(File.ReadAllText(StateFile)) ?? new State();
                 Restore(); // left over from a crash or restart
+                Sweep();
             }
             catch (Exception ex) { LogManager.GetLogger().Error(ex, "RT layer init failed"); }
         }
@@ -445,7 +448,7 @@ namespace PlayniteGameOverlay
                 Save();
             };
 
-            var toggle = option("GTX 16 ray tracing", "For GTX 16xx cards. Experimental. Playnite starts the .exe itself (keep Steam running).",
+            var toggle = option("GTX 16 ray tracing", "Experimental. The files stay in the game folder while this is on. Start the game from Playnite (keep Steam running).",
                 games.All(g => state.Games.Contains(g.Id)));
             toggle.Checked += (s, e) =>
             {
@@ -454,11 +457,12 @@ namespace PlayniteGameOverlay
                 Save();
                 Changed?.Invoke(games);
                 if (Installed() == null && !state.Local && !UseFolder) Download();
+                Apply(games);
             };
-            toggle.Unchecked += (s, e) => { state.Games.RemoveAll(id => games.Any(g => g.Id == id)); Save(); Changed?.Invoke(games); };
+            toggle.Unchecked += (s, e) => { state.Games.RemoveAll(id => games.Any(g => g.Id == id)); Save(); Sweep(); Changed?.Invoke(games); };
 
             var reshade = option("ReShade", "Add it to the game with ReShade Manager first.", games.All(g => !OptionsOf(g.Id).NoReShade));
-            reshade.Click += (s, e) => change(o => o.NoReShade = reshade.IsChecked != true);
+            reshade.Click += (s, e) => { change(o => o.NoReShade = reshade.IsChecked != true); Apply(games); };
             var keep = option("Save logs", "Keeps the logs of the last run, also ReShade.log.", games.All(g => OptionsOf(g.Id).Logs ?? state.Logs));
             keep.Click += (s, e) => change(o => o.Logs = keep.IsChecked == true);
             var crash = option("Crash tracking", "Slower. Also saves logs.", games.All(g => OptionsOf(g.Id).CrashTracking ?? state.CrashTracking));
@@ -575,24 +579,14 @@ namespace PlayniteGameOverlay
                 if (Find(game, "BattlEye|^BEService").Any()) { Note("not used, this game has BattlEye."); return; }
                 var layer = LayerDir();
                 if (layer == null) { Note(UseFolder ? "your folder is not built yet, press Build." : "not downloaded yet, open the download page."); return; }
-                // Unreal games: the real program is the Shipping .exe, not the small one at the top.
-                var real = exe != null && exe.IndexOf("\\Binaries\\", StringComparison.OrdinalIgnoreCase) >= 0 ? exe
-                    : Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
+                var real = RealExe(game, exe);
                 if (real == null) { Note("no .exe found for " + game.Name + ". Install folder: " + (Folder(game) ?? "not set in Playnite (Edit game > Installation)")); return; }
                 var dir = Path.GetDirectoryName(real);
                 var own = OptionsOf(game.Id);
                 bool track = own.CrashTracking ?? state.CrashTracking;
                 bool save = track || (own.Logs ?? state.Logs);
+                var reshade = Place(game, dir, layer, !own.NoReShade);
                 state.GameDir = dir;
-                Save(); // before touching the folder, so it can always be undone
-                var reshade = MakeRoom(dir, !own.NoReShade); // ReShade or OptiScaler may be using our file names
-                foreach (var name in Dlls)
-                {
-                    var file = Path.Combine(dir, name);
-                    if (File.Exists(file)) File.Move(file, file + ".gtx16_backup");
-                    else File.WriteAllText(file + ".gtx16_added", "added by Playnite Overlay");
-                    File.Copy(Path.Combine(layer, "dx12", name), file);
-                }
                 // ReShade goes in as a Vulkan layer, above ours, so it needs no file name in the game folder.
                 Env("VK_ADD_LAYER_PATH", reshade == null ? layer : layer + ";" + reshade);
                 Env("VK_INSTANCE_LAYERS", reshade == null ? "VK_LAYER_GTX16_rt" : "VK_LAYER_reshade;VK_LAYER_GTX16_rt");
@@ -649,6 +643,112 @@ namespace PlayniteGameOverlay
             }
         }
 
+        // Unreal games: the real program is the Shipping .exe, not the small one at the top.
+        private static string RealExe(Game game, string exe) =>
+            exe != null && exe.IndexOf("\\Binaries\\", StringComparison.OrdinalIgnoreCase) >= 0 ? exe
+                : Find(game, "-(Win64|WinGDK)-Shipping\\.exe$").FirstOrDefault() ?? exe ?? BiggestExe(game);
+
+        // Easy Anti-Cheat games keep the files only while they run: a start from the store must find the folder clean.
+        private static bool HasEac(Game game) => Find(game, "EasyAntiCheat|start_protected_game").Any();
+
+        // Puts our files into the game folder, undoing an earlier time first. Returns the ReShade layer folder.
+        private static string Place(Game game, string dir, string layer, bool useReShade)
+        {
+            var key = game.Id.ToString();
+            if (state.Placed.TryGetValue(key, out var old) && old != dir) Unplace(old);
+            Unplace(dir);
+            // Written down before touching the folder, so it can always be undone.
+            if (HasEac(game)) { state.Placed.Remove(key); state.GameDir = dir; }
+            else state.Placed[key] = dir;
+            Save();
+            try
+            {
+                var reshade = MakeRoom(dir, useReShade); // ReShade or OptiScaler may be using our file names
+                foreach (var name in Dlls)
+                {
+                    var file = Path.Combine(dir, name);
+                    if (File.Exists(file)) File.Move(file, file + ".gtx16_backup");
+                    else File.WriteAllText(file + ".gtx16_added", "added by Playnite Overlay");
+                    File.Copy(Path.Combine(layer, "dx12", name), file);
+                    Mark(file);
+                }
+                return reshade;
+            }
+            catch
+            {
+                // Never leave half a set behind.
+                try { Unplace(dir); state.Placed.Remove(key); Save(); } catch { }
+                throw;
+            }
+        }
+
+        // Puts the files into the folders right away, when a switch is changed.
+        private static void Apply(List<Game> games)
+        {
+            foreach (var game in games)
+            {
+                if (!state.Games.Contains(game.Id) || game.Id == active) continue;
+                try
+                {
+                    var layer = LayerDir();
+                    var real = RealExe(game, null);
+                    if (layer == null || real == null || HasEac(game) || Find(game, "BattlEye|^BEService").Any()) continue;
+                    Place(game, Path.GetDirectoryName(real), layer, !OptionsOf(game.Id).NoReShade);
+                }
+                catch (Exception ex) { Note("files not added for " + game.Name + " (is it running?): " + ex.Message); }
+            }
+        }
+
+        // Takes the files out of games whose switch is off.
+        private static void Sweep()
+        {
+            foreach (var pair in state.Placed.ToList())
+            {
+                if (state.Games.Any(id => id.ToString() == pair.Key) || active.ToString() == pair.Key) continue;
+                try { Unplace(pair.Value); state.Placed.Remove(pair.Key); }
+                catch (Exception ex) { Note("files not removed yet, close the game: " + ex.Message); }
+            }
+            Save();
+        }
+
+        private static string Stamp(string file)
+        {
+            var info = new FileInfo(file);
+            return info.Exists ? info.Length + "|" + info.LastWriteTimeUtc.Ticks : "none";
+        }
+
+        // Remembers what we left, to notice when an update or a mod tool has put its own file there.
+        private static void Mark(string file) => File.WriteAllText(file + ".gtx16_ours", Stamp(file));
+
+        private static void Unplace(string dir)
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var name in Dlls.Concat(new[] { "d3d11.dll", "winmm.dll", "version.dll", "ReShade64.dll", "OptiScaler.ini" }))
+            {
+                var file = Path.Combine(dir, name);
+                bool replaced = File.Exists(file + ".gtx16_ours") && File.Exists(file) && File.ReadAllText(file + ".gtx16_ours") != Stamp(file);
+                if (File.Exists(file + ".gtx16_added")) { if (!replaced) File.Delete(file); File.Delete(file + ".gtx16_added"); }
+                if (File.Exists(file + ".gtx16_backup"))
+                {
+                    if (replaced)
+                    {
+                        // The newer file stays. The old one is kept beside it, nothing is lost.
+                        File.Delete(file + ".gtx16_old");
+                        File.Move(file + ".gtx16_backup", file + ".gtx16_old");
+                    }
+                    else { File.Delete(file); File.Move(file + ".gtx16_backup", file); }
+                }
+                File.Delete(file + ".gtx16_ours");
+            }
+            var ini = Path.Combine(dir, "OptiScaler.ini");
+            if (!File.Exists(ini + ".gtx16_reshade_off")) return;
+            if (File.Exists(ini)) SetLoadReShade(ini, true);
+            File.Delete(ini + ".gtx16_reshade_off");
+        }
+
+        private static void SetLoadReShade(string ini, bool on) => File.WriteAllLines(ini, File.ReadAllLines(ini)
+            .Select(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase) ? "LoadReshade=" + (on ? "true" : "false") : l).ToArray());
+
         private static string WhatIs(string file)
         {
             if (!File.Exists(file)) return "";
@@ -658,15 +758,16 @@ namespace PlayniteGameOverlay
                 : text.IndexOf("ReShade", StringComparison.OrdinalIgnoreCase) >= 0 ? "ReShade" : "";
         }
 
-        // Adds a file for this run only. Restore() removes it.
+        // Adds a file of ours. Unplace() removes it.
         private static void AddFile(string from, string file)
         {
             File.WriteAllText(file + ".gtx16_added", "added by Playnite Overlay");
             File.Copy(from, file);
+            Mark(file);
         }
 
         // OptiScaler also works as winmm.dll or version.dll, and it can load ReShade as ReShade64.dll.
-        // Only copies are made here; Restore() puts everything back after the game.
+        // Only copies are made here; Unplace() puts everything back.
         // Returns the folder with the ReShade Vulkan layer, or null when ReShade is not used.
         private static string MakeRoom(string dir, bool useReShade)
         {
@@ -680,7 +781,10 @@ namespace PlayniteGameOverlay
             // A ReShade loaded under another name would block the layer. dxgi and d3d12 are replaced anyway.
             foreach (var file in found.Where(f => !Dlls.Contains(Path.GetFileName(f), StringComparer.OrdinalIgnoreCase)
                 && !f.EndsWith("ReShade64.dll", StringComparison.OrdinalIgnoreCase)))
+            {
                 File.Move(file, file + ".gtx16_backup");
+                Mark(file);
+            }
             foreach (var name in new[] { "dxgi.dll", "d3d12.dll" })
             {
                 var file = Path.Combine(dir, name);
@@ -694,9 +798,8 @@ namespace PlayniteGameOverlay
             var ini = Path.Combine(dir, "OptiScaler.ini");
             if (opti && File.Exists(ini) && File.ReadAllLines(ini).Any(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=\s*true", RegexOptions.IgnoreCase)))
             {
-                File.Copy(ini, ini + ".gtx16_backup", true);
-                File.WriteAllLines(ini, File.ReadAllLines(ini)
-                    .Select(l => Regex.IsMatch(l, @"^\s*LoadReshade\s*=", RegexOptions.IgnoreCase) ? "LoadReshade=false" : l).ToArray());
+                File.WriteAllText(ini + ".gtx16_reshade_off", "set by Playnite Overlay");
+                SetLoadReShade(ini, false);
             }
             return layer;
         }
@@ -719,6 +822,7 @@ namespace PlayniteGameOverlay
         {
             if (game == null || game.Id != active) return;
             active = Guid.Empty;
+            Sweep();
             // Windows can hold the DLLs for a moment after the game closes.
             Task.Run(async () =>
             {
@@ -764,12 +868,8 @@ namespace PlayniteGameOverlay
                         File.Copy(log, Path.Combine(state.LogTo, "ReShade.log"), true);
                 }
                 catch { }
-                foreach (var name in Dlls.Concat(new[] { "d3d11.dll", "winmm.dll", "version.dll", "ReShade64.dll", "OptiScaler.ini" }))
-                {
-                    var file = Path.Combine(state.GameDir, name);
-                    if (File.Exists(file + ".gtx16_added")) { File.Delete(file); File.Delete(file + ".gtx16_added"); }
-                    if (File.Exists(file + ".gtx16_backup")) { File.Delete(file); File.Move(file + ".gtx16_backup", file); }
-                }
+                // Files that stay are left alone; the rest (anti-cheat games, older versions) are removed now.
+                if (!state.Placed.ContainsValue(state.GameDir)) Unplace(state.GameDir);
                 state.GameDir = null;
                 Save();
             }
