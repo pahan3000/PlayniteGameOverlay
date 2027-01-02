@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- VRAM limit: works with GTX 16 ray tracing again; the overlay applies it itself, as the RT layer dropped its own limit
 - GTX 16 ray tracing no longer manages ReShade (that is ReShade Manager's job): its ReShade switch is gone
 - VRAM fix: new switch to allow it in Easy Anti-Cheat games (off by default), also per game
 - GTX 16 ray tracing: now loads when Playnite runs as administrator

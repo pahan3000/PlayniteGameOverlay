@@ -234,13 +234,13 @@ namespace PlayniteGameOverlay
                 if (AntiCheatBlocks(s.VramEacFor(game.Id), root, dir))
                     return "Not installed: this game has anti-cheat (Easy Anti-Cheat can be allowed in this VRAM section).";
 
-                // the RT layer brings its own DXVK and gets the limit when the game starts
-                if (RtLayer.WillUse(game)) return "Set " + mb + " MB" + auto + " through GTX 16 ray tracing.";
+                // the RT layer puts DXVK's dxgi.dll in after this, so leave that name and dxvk.conf alone
+                bool rt = RtLayer.WillUse(game);
 
                 var dxgi = Path.Combine(dir, "dxgi.dll");
-                bool dxvkDxgi = IsProduct(dxgi, "DXVK");
-                bool dxvk9 = IsProduct(Path.Combine(dir, "d3d9.dll"), "DXVK");
-                if (dxvkDxgi || dxvk9)
+                bool dxvkDxgi = rt || IsProduct(dxgi, "DXVK");
+                bool dxvk9 = !rt && IsProduct(Path.Combine(dir, "d3d9.dll"), "DXVK");
+                if (!rt && (dxvkDxgi || dxvk9))
                 {
                     var conf = Path.Combine(dir, "dxvk.conf");
                     var lines = File.Exists(conf) ? File.ReadAllLines(conf).ToList() : new List<string>();
@@ -249,7 +249,7 @@ namespace PlayniteGameOverlay
                     File.WriteAllLines(conf, lines);
                 }
                 // dxvk.conf only shrinks the card size; our dll is still needed for the live budget
-                string confOnly = dxvkDxgi || dxvk9 ? "Set " + mb + " MB" + auto + " in dxvk.conf (DXVK), card size only: " : null;
+                string confOnly = !rt && (dxvkDxgi || dxvk9) ? "Set " + mb + " MB" + auto + " in dxvk.conf (DXVK), card size only: " : null;
 
                 bool optiScaler = File.Exists(Path.Combine(dir, "OptiScaler.ini"));
                 bool x64;
@@ -258,7 +258,7 @@ namespace PlayniteGameOverlay
                 bool unused;
                 var dllImports = Imports(dir, "*.dll", out unused);
                 // a proxy is only loaded if something asks for that name, and must not replace another mod's file
-                var free = ProxyNames.Where(n => !File.Exists(Path.Combine(dir, n)) && !(optiScaler && n == "dxgi.dll")).ToList();
+                var free = ProxyNames.Where(n => !File.Exists(Path.Combine(dir, n)) && !((optiScaler || rt) && n == "dxgi.dll")).ToList();
                 var name = free.FirstOrDefault(n => n == "dxgi.dll")
                     ?? free.FirstOrDefault(exeImports.Contains)
                     ?? free.FirstOrDefault(dllImports.Contains);
