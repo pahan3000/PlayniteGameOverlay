@@ -51,6 +51,12 @@ static HRESULT STDMETHODCALLTYPE hMem(void* self, UINT node, DXGI_MEMORY_SEGMENT
     static UINT64 logged = 0;
     static int lines = 0;
     AcquireSRWLockExclusive(&lock);
+    // the highest use seen, which the overlay reads after the game
+    static UINT64 peak = 0;
+    if (info->CurrentUsage >= peak + (128ull << 20)) {
+        peak = info->CurrentUsage;
+        Log("peak use, limit (MB)", peak >> 20, limitBytes >> 20);
+    }
     UINT64 told = ask.told(limitBytes, info->Budget, info->CurrentUsage, GetTickCount64() / 1000.0);
     if ((told > logged ? told - logged : logged - told) >= (256ull << 20) && lines < 200) {
         logged = told;

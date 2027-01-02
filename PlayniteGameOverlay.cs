@@ -3808,6 +3808,7 @@ namespace PlayniteGameOverlay
 
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
+            VramBudget.ClearLog(Settings, args?.Game); // vram-budget
             VramBudget.Sync(Settings, args?.Game); // vram-budget
             if (args?.Game != null) RtLayer.GameStarting(args.Game, ResolveGameExecutable(args.Game, args.SourceAction) ?? RtLaunchExe(args.Game), Settings.VramBudgetEnabled ? Settings.VramLimitFor(args.Game.Id) : 0); // rt-layer
             RecompOverlayAchievements.GameStarting(args?.Game, playniteAPI); // recomp-host
@@ -4083,6 +4084,7 @@ namespace PlayniteGameOverlay
         {
             VramLog.Stop(args?.Game?.Id); // vram-log
             RtLayer.GameStopped(args?.Game); // rt-layer
+            VramBudget.Report(Settings, args?.Game, playniteAPI); // vram-budget
             RecompOverlayAchievements.GameStopped(args?.Game); // recomp-host
             // RecompNite games: pick up what was unlocked (or a list the first run created).
             var stopped = args?.Game;

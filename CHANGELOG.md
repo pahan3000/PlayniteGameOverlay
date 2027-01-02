@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- VRAM limit: the game settings show whether the limit worked last time, and a notification says when it did not
 - VRAM limit: works with GTX 16 ray tracing again; the overlay applies it itself, as the RT layer dropped its own limit
 - GTX 16 ray tracing no longer manages ReShade (that is ReShade Manager's job): its ReShade switch is gone
 - VRAM fix: new switch to allow it in Easy Anti-Cheat games (off by default), also per game

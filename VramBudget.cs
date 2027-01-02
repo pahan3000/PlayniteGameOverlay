@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Playnite.SDK;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -211,6 +212,55 @@ namespace PlayniteGameOverlay
             using (var src = typeof(VramBudget).Assembly.GetManifestResourceStream("vramfix.dll"))
             using (var dst = File.Create(Path.Combine(dir, name))) src.CopyTo(dst);
             File.WriteAllText(Path.Combine(dir, "vramfix.txt"), mb + (dxvk ? " 1" : ""));
+        }
+
+        /// <summary>Removes the last run's log, so that it cannot pass for this run's.</summary>
+        public static void ClearLog(OverlaySettings s, Game game)
+        {
+            string dir;
+            if (s == null || game == null || !s.VramBudgetFolders.TryGetValue(game.Id.ToString(), out dir)) return;
+            foreach (var d in PluginDirs(dir))
+                try { File.Delete(Path.Combine(d, "vramfix.log")); } catch { }
+        }
+
+        /// <summary>What vramfix.log says about the last run. Bad = the limit did not work.</summary>
+        private static string Result(string dir, out bool bad)
+        {
+            bad = true;
+            var log = PluginDirs(dir).Select(d => Path.Combine(d, "vramfix.log")).FirstOrDefault(File.Exists);
+            if (log == null) return "The last game start did not load the VRAM fix.";
+            string[] lines;
+            try { lines = File.ReadAllLines(log); }
+            catch { bad = false; return "vramfix.log cannot be read now."; }
+            if (lines.Any(l => l.StartsWith("could not hook"))) return "The VRAM fix loaded, but could not hook the game.";
+            if (!lines.Any(l => l.StartsWith("game asked"))) return "The VRAM fix loaded, but the game never asked for the budget, so the limit did nothing.";
+            long peak = 0, limit = 0;
+            foreach (var line in lines.Where(l => l.StartsWith("peak use")))
+            {
+                var parts = line.Split(' ');
+                long p, l;
+                if (parts.Length >= 2 && long.TryParse(parts[parts.Length - 2], out p) && long.TryParse(parts[parts.Length - 1], out l) && p > peak) { peak = p; limit = l; }
+            }
+            if (peak > limit + 256) return "The game went over the VRAM limit by about " + (peak - limit) + " MB. Lower the texture quality.";
+            bad = false;
+            return "The game asked for the budget and stayed near or under the limit.";
+        }
+
+        /// <summary>After a game: a warning if the limit did not work.</summary>
+        public static void Report(OverlaySettings s, Game game, IPlayniteAPI api)
+        {
+            try
+            {
+                string dir;
+                if (s == null || game == null || !s.VramBudgetEnabled || !s.VramBudgetGames.ContainsKey(game.Id.ToString())) return;
+                if (!s.VramBudgetFolders.TryGetValue(game.Id.ToString(), out dir)) return;
+                // only where our DLL was really installed
+                if (!PluginDirs(dir).Any(d => File.Exists(Path.Combine(d, "vramfix.txt")))) return;
+                bool bad;
+                var text = Result(dir, out bad);
+                if (bad) api.Notifications.Add(new NotificationMessage("vramfix-" + game.Id, game.Name + ": " + text, NotificationType.Info));
+            }
+            catch (Exception ex) { try { Breadcrumb.Write("VRAM report failed: " + ex.Message); } catch { } }
         }
 
         /// <summary>Makes the game folder match the settings. Returns a line for the user.</summary>
@@ -432,9 +482,8 @@ namespace PlayniteGameOverlay
                     var dirShown = Folder(s, games[0]);
                     if (on && dirShown != null)
                     {
-                        bool loaded = new[] { dirShown, Path.Combine(dirShown, "plugins"), Path.Combine(dirShown, "OptiScaler", "plugins") }
-                            .Any(d => File.Exists(Path.Combine(d, "vramfix.log")));
-                        status.Text = dirShown + (loaded ? "\nvramfix.log found: the game has loaded it." : "\nNot loaded by the game yet.");
+                        bool bad;
+                        status.Text = dirShown + "\n" + Result(dirShown, out bad);
                     }
                 }
                 stack.Children.Add(buttons);
