@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing: games started from Playnite now get the same defaults as run_game.bat (16 and 64 wave shaders, less video memory)
 - VRAM limit: the game settings show whether the limit worked last time, and a notification says when it did not
 - VRAM limit: works with GTX 16 ray tracing again; the overlay applies it itself, as the RT layer dropped its own limit
 - GTX 16 ray tracing no longer manages ReShade (that is ReShade Manager's job): its ReShade switch is gone

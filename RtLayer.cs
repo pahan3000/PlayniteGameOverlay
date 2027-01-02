@@ -572,6 +572,11 @@ namespace PlayniteGameOverlay
                 Env("GTX16_TRIANGLE", "1");
                 Env("GTX16_NO_OWN_SCENE", "1");
                 Env("GTX16_DRIVER_RT", "1");
+                // The same defaults as normal play in run_game.bat: build shaders on first use, save video
+                // memory, and run 16 and 64 wave shaders.
+                Env("GTX16_LAZY", "1");
+                Env("GTX16_TRIM", "1");
+                Env("GTX16_WAVE", "1");
                 var logs = LogsDir;
                 state.LogTo = save ? logs : null;
                 Save();
