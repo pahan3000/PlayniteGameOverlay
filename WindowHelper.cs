@@ -1255,8 +1255,9 @@ namespace PlayniteGameOverlay
             if (IsProtectedProcess(processId))
                 return; // never park Playnite / system processes
 
-            // A game on the GTX 16 layer crashes when frozen: Suspend only minimizes it.
-            if (RtLayer.Running) freezeProcess = false;
+            // A game on the GTX 16 layer may not come back once minimized. Suspend puts it behind the
+            // desktop and freezes only the game process, like the overlay's own pause.
+            bool keepShown = RtLayer.Running;
 
             // Serialize park/unpark — multiple hotkey presses used to stack suspends
             // and leave IsParked out of sync (Playnite Not Responding).
@@ -1285,9 +1286,22 @@ namespace PlayniteGameOverlay
                     catch { }
                 }
 
+                // Suspend switches to the app used before the game (like Alt+Tab). Picked now, before we move windows.
+                IntPtr previousApp = FindPreviousApp(processId, hwnd);
+
                 // minimizeWindow=false: freeze only. Some Vulkan / emulator-based games crash when their
                 // window is minimized (the swap chain is resized to 0x0), so they are frozen where they are.
-                if (hwnd != IntPtr.Zero && minimizeWindow)
+                if (hwnd != IntPtr.Zero && minimizeWindow && keepShown)
+                {
+                    try
+                    {
+                        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                    }
+                    catch { }
+                    RevealDesktopAfterPark();
+                }
+                else if (hwnd != IntPtr.Zero && minimizeWindow)
                 {
                     // Exclusive-fullscreen (Forza, etc.): the game must process SC_MINIMIZE
                     // on its own message loop BEFORE we NtSuspend. Freezing too early leaves
@@ -1364,7 +1378,7 @@ namespace PlayniteGameOverlay
                     // usually dies on resume (broken pipe / heartbeat timeout).
                     try
                     {
-                        foreach (var child in CollectProcessFamily(processId))
+                        foreach (var child in keepShown ? new List<int>() : CollectProcessFamily(processId).ToList())
                         {
                             if (child == processId || IsProtectedProcess(child))
                                 continue;
@@ -1391,12 +1405,54 @@ namespace PlayniteGameOverlay
                 if (_suspendedPids.Count > 0)
                     BeginSuspendSegment();
 
+                if (previousApp != IntPtr.Zero)
+                    SafeRestoreAndFocus(previousApp);
+
                 try { ReleaseMouseLock(nudgeCursor: false); } catch { }
             }
             finally
             {
                 Interlocked.Exchange(ref _parkBusy, 0);
             }
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsHungAppWindow(IntPtr hWnd);
+
+        /// <summary>
+        /// The top-most ordinary app window that is not the game. EnumWindows goes in Z-order, so this
+        /// is the app used most recently. Zero when there is none (the desktop stays).
+        /// </summary>
+        private static IntPtr FindPreviousApp(int gamePid, IntPtr gameHwnd)
+        {
+            IntPtr found = IntPtr.Zero;
+            try
+            {
+                var game = new HashSet<int>(CollectProcessFamily(gamePid)) { gamePid };
+                EnumWindows((h, l) =>
+                {
+                    if (h == gameHwnd || !IsWindowVisible(h) || GetWindowTextLength(h) == 0) return true;
+                    if (GetWindow(h, 4 /* GW_OWNER */) != IntPtr.Zero) return true;
+                    // tool windows and always-on-top widgets are not something to switch to
+                    if ((GetWindowLongInt(h, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | 0x8 /* WS_EX_TOPMOST */)) != 0) return true;
+                    int cloaked;
+                    if (DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out cloaked, 4) == 0 && cloaked != 0) return true;
+                    var cls = new StringBuilder(64);
+                    GetClassName(h, cls, cls.Capacity);
+                    var name = cls.ToString();
+                    if (name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd") return true;
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    if (game.Contains((int)pid) || IsHungAppWindow(h)) return true;
+                    found = h;
+                    return false;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return found;
         }
 
         /// <summary>

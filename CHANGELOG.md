@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- GTX 16 ray tracing: Suspend freezes the game without minimizing it, so it can be resumed
+- Suspend switches to the app you used before the game, like Alt+Tab
 - GTX 16 ray tracing: games started from Playnite now get the same defaults as run_game.bat (16 and 64 wave shaders, less video memory)
 - VRAM limit: the game settings show whether the limit worked last time, and a notification says when it did not
 - VRAM limit: works with GTX 16 ray tracing again; the overlay applies it itself, as the RT layer dropped its own limit
@@ -14,7 +16,7 @@
 - Fixed the wrong Cheat Engine version number
 - Cheats: FLiNG trainer and Cheat Engine are listed separately, use either one
 - GTX 16 ray tracing: the VRAM limit now works with it (needs the updated RT layer)
-- GTX 16 ray tracing: Suspend only minimizes the game, freezing it could crash it
+- GTX 16 ray tracing: Suspend does not minimize the game
 - GTX 16 ray tracing: the files stay in the game folder while the switch is on
 - GTX 16 ray tracing: ReShade now works with it (loaded as a Vulkan layer)
 - GTX 16 ray tracing: per-game settings for ReShade, logs and crash tracking
